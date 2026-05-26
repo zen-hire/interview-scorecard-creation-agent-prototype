@@ -1,0 +1,30 @@
+{
+  "name": "inferred-from-first-message",
+  "userMessages": [
+    "I'm hiring a senior frontend developer in Berlin, remote, full-time",
+    "Tech",
+    "React, TypeScript, must have CSS",
+    "Just one",
+    "Done"
+  ],
+  "expectedFinalJson": {
+    "name": "Senior Frontend Developer",
+    "hiringLimit": 1,
+    "employmentType": "full-time",
+    "workingFrom": "remote",
+    "location": "Berlin",
+    "industry": "Tech",
+    "skills": [
+      { "name": "React", "importance": 3 },
+      { "name": "TypeScript", "importance": 3 },
+      { "name": "CSS", "importance": 5 }
+    ],
+    "defaultLanguage": "en",
+    "companyLocationId": null,
+    "isJobDescriptionUpdated": false,
+    "requirements": { "ambition": { "isEnabled": false, "importance": 1 } }
+  },
+  "tolerances": {
+    "locationAliases": ["Berlin", "Berlin, Germany"]
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "name": "happy-path-chat-only",
+  "userMessages": [
+    "I need a senior backend developer",
+    "Just one",
+    "Full-time",
+    "Remote",
+    "Berlin, Germany",
+    "Tech / SaaS",
+    "TypeScript, Node.js, PostgreSQL"
+  ],
+  "expectedFinalJson": {
+    "name": "Senior Backend Developer",
+    "hiringLimit": 1,
+    "employmentType": "full-time",
+    "workingFrom": "remote",
+    "location": "Berlin, Germany",
+    "industry": "Tech",
+    "defaultLanguage": "en",
+    "companyLocationId": null,
+    "isJobDescriptionUpdated": false,
+    "skills": [
+      { "name": "TypeScript", "importance": 3 },
+      { "name": "Node.js", "importance": 3 },
+      { "name": "PostgreSQL", "importance": 3 }
+    ],
+    "requirements": {
+      "ambition": { "isEnabled": false, "importance": 1 }
+    }
+  },
+  "tolerances": {
+    "skillsImportanceMatch": "exact",
+    "industryAliases": ["Tech", "Tech / SaaS", "SaaS"]
+  }
+}

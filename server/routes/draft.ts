@@ -1,0 +1,120 @@
+// SPEC.md §4 — draft creation, retrieval, manual edits.
+
+import { Router } from "express";
+import { draftStore } from "../draft-store.js";
+import { logEvent } from "../lib/session-log.js";
+import { generateJobDescription } from "../agents/job-description-agent.js";
+
+export const draftRouter = Router();
+
+draftRouter.post("/", (_req, res) => {
+  const draft = draftStore.create("chat");
+  void logEvent(draft.draftId, "draft-created", {
+    mode: draft.mode,
+    userId: draft.userId,
+  });
+  const seeded = draft.chatHistory[0];
+  if (seeded) {
+    void logEvent(draft.draftId, "agent1-response", {
+      turnIdx: 0,
+      seeded: true,
+      text: seeded.content,
+      meta: {
+        quickReplies: seeded.quickReplies ?? [],
+        quickRepliesMode: seeded.quickRepliesMode ?? "single",
+        nextField: seeded.nextField ?? "name",
+      },
+      model: "seeded",
+      latencyMs: 0,
+      chunks: 0,
+      textDeltaCount: 0,
+      toolDeltaCount: 0,
+      rawToolCallArgs: null,
+      fallbackUsed: false,
+      requestMessages: [],
+    });
+  }
+  res.json(draft);
+});
+
+draftRouter.get("/:id", (req, res) => {
+  const draft = draftStore.get(req.params.id);
+  if (!draft) {
+    res.status(404).json({ error: "Draft not found" });
+    return;
+  }
+  res.json(draft);
+});
+
+// PATCH applies a single field edit from the right panel.
+// Body: { field: string (dot-path), newValue: unknown }
+draftRouter.patch("/:id", (req, res) => {
+  const { field, newValue } = req.body ?? {};
+  if (typeof field !== "string" || field.length === 0) {
+    res.status(400).json({ error: "Missing or invalid 'field'" });
+    return;
+  }
+  const prev = draftStore.get(req.params.id);
+  const prevValue = prev
+    ? (field
+        .split(".")
+        .reduce<unknown>(
+          (acc, k) =>
+            acc && typeof acc === "object" ? (acc as Record<string, unknown>)[k] : undefined,
+          prev.extractedFields,
+        ))
+    : undefined;
+  const updated = draftStore.patchField(req.params.id, field, newValue);
+  if (!updated) {
+    res.status(404).json({ error: "Draft not found" });
+    return;
+  }
+  void logEvent(req.params.id, "manual-edit", {
+    field,
+    newValue,
+    prevValue,
+    completionPercentage: updated.completionPercentage,
+  });
+  res.json(updated);
+});
+
+// Generate a polished candidate-facing job description from the current
+// extractedFields. Called by the FinalizeConfirmModal's "Job Description" tab.
+//
+// Body shape (all optional):
+//   { style?: JDStyleId, customPrompt?: string, refinement?: string }
+//
+// Server validates `style` against the known set; if absent or unknown,
+// the agent falls back to DEFAULT_JD_STYLE. `customPrompt` is required
+// when `style === "custom"` (the agent enforces this and returns 502
+// otherwise). `refinement` is appended to the user message — used by
+// the refinement quick-reply chips after a JD has rendered.
+draftRouter.post("/:id/job-description", async (req, res) => {
+  const draft = draftStore.get(req.params.id);
+  if (!draft) {
+    res.status(404).json({ error: "Draft not found" });
+    return;
+  }
+  const body = (req.body ?? {}) as {
+    style?: unknown;
+    customPrompt?: unknown;
+    refinement?: unknown;
+  };
+  const result = await generateJobDescription(draft.extractedFields, {
+    style: typeof body.style === "string" ? (body.style as never) : undefined,
+    customPrompt:
+      typeof body.customPrompt === "string" ? body.customPrompt : undefined,
+    refinement:
+      typeof body.refinement === "string" ? body.refinement : undefined,
+  });
+  if (!result.ok || !result.jd) {
+    res.status(502).json({ error: result.error ?? "Failed to generate" });
+    return;
+  }
+  res.json({
+    jd: result.jd,
+    latencyMs: result.diag.latencyMs,
+    model: result.diag.model,
+    style: result.diag.style,
+  });
+});

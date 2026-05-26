@@ -1,0 +1,29 @@
+{
+  "name": "skill-importance-nuance",
+  "userMessages": [
+    "Senior backend dev",
+    "1",
+    "Full-time",
+    "Remote",
+    "Berlin",
+    "Tech",
+    "Go must-have, PostgreSQL must-have, Redis nice-to-have"
+  ],
+  "expectedFinalJson": {
+    "name": "Senior Backend Developer",
+    "hiringLimit": 1,
+    "employmentType": "full-time",
+    "workingFrom": "remote",
+    "location": "Berlin",
+    "industry": "Tech",
+    "skills": [
+      { "name": "Go", "importance": 5 },
+      { "name": "PostgreSQL", "importance": 5 },
+      { "name": "Redis", "importance": 2 }
+    ],
+    "defaultLanguage": "en",
+    "companyLocationId": null,
+    "isJobDescriptionUpdated": false,
+    "requirements": { "ambition": { "isEnabled": false, "importance": 1 } }
+  }
+}

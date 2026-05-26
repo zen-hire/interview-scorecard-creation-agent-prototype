@@ -1,0 +1,46 @@
+{
+  "name": "interview-scorecard-creation-agent-prototype",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k -n server,client -c blue,green \"npm:dev:server\" \"npm:dev:client\"",
+    "dev:server": "tsx watch server/index.ts",
+    "dev:client": "vite",
+    "build:client": "vite build",
+    "test": "tsx tests/run-all.ts",
+    "test:schema": "tsx tests/schema-validator.test.ts",
+    "test:scenarios": "tsx tests/canned-scenarios.test.ts",
+    "logs": "tsx server/lib/logs-cli.ts",
+    "logs:show": "tsx server/lib/logs-cli.ts"
+  },
+  "dependencies": {
+    "@types/multer": "^2.1.0",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.2",
+    "mammoth": "^1.12.0",
+    "multer": "^2.1.1",
+    "openai": "^4.83.0",
+    "unpdf": "^1.6.2"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.10.5",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "concurrently": "^9.1.2",
+    "postcss": "^8.5.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "tailwindcss": "^3.4.17",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vite": "^6.0.7"
+  }
+}

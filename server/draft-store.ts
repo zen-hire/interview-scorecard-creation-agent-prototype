@@ -1,0 +1,187 @@
+// SPEC.md §6 — server-side draft persistence.
+// In-memory Map with optional file persistence (controlled by --persist <file>).
+
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { DraftState, PartialPosition } from "./types.js";
+import { computeCompletion } from "./lib/completion.js";
+import { loadCompanyContext } from "./lib/company-context.js";
+
+class DraftStore {
+  private store = new Map<string, DraftState>();
+  private persistPath: string | null = null;
+
+  enablePersistence(path: string) {
+    this.persistPath = path;
+    if (existsSync(path)) {
+      try {
+        const raw = readFileSync(path, "utf8");
+        const parsed = JSON.parse(raw) as Record<string, DraftState>;
+        for (const [id, draft] of Object.entries(parsed)) {
+          this.store.set(id, draft);
+        }
+        console.log(`[draft-store] loaded ${this.store.size} drafts from ${path}`);
+      } catch (e) {
+        console.warn(`[draft-store] could not parse ${path}, starting fresh`, e);
+      }
+    }
+  }
+
+  private flush() {
+    if (!this.persistPath) return;
+    const obj: Record<string, DraftState> = {};
+    for (const [id, d] of this.store) obj[id] = d;
+    writeFileSync(this.persistPath, JSON.stringify(obj, null, 2));
+  }
+
+  /**
+   * Create a new draft.
+   *
+   * If `seed.extractedFields` is provided (JD-upload path), those fields are
+   * merged into the base extractedFields and the static seeded greeting is
+   * replaced with `seed.openingMessage` (typically generated from the gaps
+   * the extractor couldn't fill). Without `seed`, the chat path opens with
+   * the generic "What's the job title?" greeting.
+   */
+  create(
+    mode: "chat" | "upload" | "template" = "chat",
+    seed?: {
+      extractedFields?: PartialPosition;
+      openingMessage?: {
+        content: string;
+        quickReplies?: string[];
+        quickRepliesMode?: "single" | "multi";
+        nextField?: string;
+      };
+    },
+  ): DraftState {
+    const now = new Date().toISOString();
+    // Scorecard's scorecardContext (the system-supplied company info) is
+    // populated here, not asked from the recruiter. The recruiter sees it
+    // as a read-only badge in the UI.
+    const baseFields: PartialPosition = {
+      scorecardContext: loadCompanyContext(),
+    };
+    const extractedFields = seed?.extractedFields
+      ? { ...baseFields, ...seed.extractedFields, scorecardContext: baseFields.scorecardContext }
+      : baseFields;
+
+    const opener = seed?.openingMessage ?? {
+      content:
+        "Hi! Let's build an interview scorecard. What should we call it? (e.g. 'Frontend Developer Audio Screen', 'SDR Phone Screen', 'Customer Service Rep Interview')",
+      quickReplies: [
+        "Frontend Developer Audio Screen",
+        "SDR Phone Screen",
+        "Customer Service Rep Interview",
+      ],
+      quickRepliesMode: "single" as const,
+      nextField: "name",
+    };
+
+    const draft: DraftState = {
+      draftId: randomUUID(),
+      userId: "prototype-user",
+      companyId: null,
+      mode,
+      chatHistory: [
+        {
+          role: "assistant",
+          content: opener.content,
+          quickReplies: opener.quickReplies,
+          quickRepliesMode: opener.quickRepliesMode,
+          nextField: opener.nextField,
+          timestamp: now,
+        },
+      ],
+      extractedFields,
+      completionPercentage: 0,
+      isComplete: false,
+      totalLlmCostCents: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+    // Recompute completion now that fields may be seeded.
+    const { percentage, isComplete } = computeCompletion(draft.extractedFields);
+    draft.completionPercentage = percentage;
+    draft.isComplete = isComplete;
+    this.store.set(draft.draftId, draft);
+    this.flush();
+    return draft;
+  }
+
+  get(id: string): DraftState | undefined {
+    return this.store.get(id);
+  }
+
+  update(id: string, patch: Partial<DraftState>): DraftState | undefined {
+    const draft = this.store.get(id);
+    if (!draft) return undefined;
+    Object.assign(draft, patch, { updatedAt: new Date().toISOString() });
+    this.flush();
+    return draft;
+  }
+
+  // Replace extractedFields wholesale (Agent 3 output) and recompute completion.
+  setExtractedFields(id: string, fields: PartialPosition): DraftState | undefined {
+    const draft = this.store.get(id);
+    if (!draft) return undefined;
+    draft.extractedFields = fields;
+    const { percentage, isComplete } = computeCompletion(fields);
+    draft.completionPercentage = percentage;
+    draft.isComplete = isComplete;
+    draft.updatedAt = new Date().toISOString();
+    this.flush();
+    return draft;
+  }
+
+  // Apply manual edit from right-panel pill. Top-level replacement, not deep merge.
+  // SPEC.md §12.
+  patchField(
+    id: string,
+    field: string,
+    newValue: unknown,
+  ): DraftState | undefined {
+    const draft = this.store.get(id);
+    if (!draft) return undefined;
+    setByPath(draft.extractedFields as unknown as Record<string, unknown>, field, newValue);
+    draft.lastManualEdit = {
+      field,
+      newValue,
+      timestamp: new Date().toISOString(),
+    };
+    const { percentage, isComplete } = computeCompletion(draft.extractedFields);
+    draft.completionPercentage = percentage;
+    draft.isComplete = isComplete;
+    draft.updatedAt = new Date().toISOString();
+    this.flush();
+    return draft;
+  }
+
+  appendMessage(
+    id: string,
+    msg: DraftState["chatHistory"][number],
+  ): DraftState | undefined {
+    const draft = this.store.get(id);
+    if (!draft) return undefined;
+    draft.chatHistory.push(msg);
+    draft.updatedAt = new Date().toISOString();
+    this.flush();
+    return draft;
+  }
+}
+
+// Dot-path setter — supports "name" and "requirements.workExperience".
+function setByPath(obj: Record<string, unknown>, path: string, value: unknown) {
+  const parts = path.split(".");
+  let cursor: Record<string, unknown> = obj;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const key = parts[i]!;
+    if (typeof cursor[key] !== "object" || cursor[key] === null) {
+      cursor[key] = {};
+    }
+    cursor = cursor[key] as Record<string, unknown>;
+  }
+  cursor[parts[parts.length - 1]!] = value;
+}
+
+export const draftStore = new DraftStore();

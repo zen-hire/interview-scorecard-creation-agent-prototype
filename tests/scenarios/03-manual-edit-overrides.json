@@ -1,0 +1,31 @@
+{
+  "name": "manual-edit-overrides",
+  "userMessages": [
+    "Hiring a senior backend dev",
+    "1",
+    "Full-time",
+    "Remote",
+    "Berlin",
+    "Tech",
+    "Go, Postgres"
+  ],
+  "manualEdits": [
+    { "afterTurn": 5, "field": "location", "newValue": "Munich" }
+  ],
+  "expectedFinalJson": {
+    "name": "Senior Backend Developer",
+    "hiringLimit": 1,
+    "employmentType": "full-time",
+    "workingFrom": "remote",
+    "location": "Munich",
+    "industry": "Tech",
+    "skills": [
+      { "name": "Go", "importance": 3 },
+      { "name": "PostgreSQL", "importance": 3 }
+    ],
+    "defaultLanguage": "en",
+    "companyLocationId": null,
+    "isJobDescriptionUpdated": false,
+    "requirements": { "ambition": { "isEnabled": false, "importance": 1 } }
+  }
+}

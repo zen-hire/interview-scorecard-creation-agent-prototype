@@ -1,0 +1,34 @@
+{
+  "name": "with-requirements",
+  "userMessages": [
+    "Senior backend dev",
+    "1",
+    "Full-time",
+    "Remote",
+    "Berlin",
+    "Tech",
+    "Go, Postgres",
+    "Add experience: 5-10 years",
+    "Bachelor degree in Computer Science required"
+  ],
+  "expectedFinalJson": {
+    "name": "Senior Backend Developer",
+    "hiringLimit": 1,
+    "employmentType": "full-time",
+    "workingFrom": "remote",
+    "location": "Berlin",
+    "industry": "Tech",
+    "skills": [
+      { "name": "Go", "importance": 3 },
+      { "name": "PostgreSQL", "importance": 3 }
+    ],
+    "defaultLanguage": "en",
+    "companyLocationId": null,
+    "isJobDescriptionUpdated": false,
+    "requirements": {
+      "workExperience": { "from": 5, "to": 10, "transferableSkills": false, "importance": 3 },
+      "education": { "level": "bachelor", "fieldOfStudy": "Computer Science", "importance": 3 },
+      "ambition": { "isEnabled": false, "importance": 1 }
+    }
+  }
+}

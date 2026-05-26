@@ -1,0 +1,183 @@
+// Builds the STATE_RECAP system message injected each turn so Agent 1
+// (Chat) and Agent 3 (Panel) follow the strict required-field order
+// for an interview scorecard.
+
+import { DraftState, PartialScorecard, RequiredField } from "../types.js";
+import {
+  computeCompletion,
+  getRequiredFieldValue,
+  nextRequiredField,
+} from "./completion.js";
+
+function getByPath(obj: unknown, path: string): unknown {
+  if (!obj || typeof obj !== "object") return undefined;
+  let cursor: unknown = obj;
+  for (const seg of path.split(".")) {
+    if (cursor && typeof cursor === "object" && seg in (cursor as object)) {
+      cursor = (cursor as Record<string, unknown>)[seg];
+    } else {
+      return undefined;
+    }
+  }
+  return cursor;
+}
+
+function isFilled(v: unknown): boolean {
+  if (v === undefined || v === null) return false;
+  if (Array.isArray(v)) return v.length > 0;
+  if (typeof v === "string") return v.trim().length > 0;
+  if (typeof v === "object") return Object.keys(v as Record<string, unknown>).length > 0;
+  return true;
+}
+
+export function buildStateRecap(draft: DraftState): string {
+  const { filled, missing } = computeCompletion(draft.extractedFields);
+  const next = nextRequiredField(draft.extractedFields);
+
+  const filledLine =
+    filled.length === 0
+      ? "(none yet)"
+      : filled
+          .map((f) => `${f} = ${renderValue(f, draft.extractedFields)}`)
+          .join(", ");
+  const missingLine = missing.length === 0 ? "(none)" : missing.join(", ");
+
+  const manualEditBlock = draft.lastManualEdit
+    ? `\nThe recruiter just manually edited '${draft.lastManualEdit.field}' to ${JSON.stringify(
+        draft.lastManualEdit.newValue,
+      )} via the right panel. Do not ask about ${
+        draft.lastManualEdit.field
+      } again; acknowledge the change in your next reply only if natural.\n`
+    : "";
+
+  let nextTurnInstruction: string;
+  if (next === "done") {
+    // Scorecard is fully generated. Let Agent 1's judgment route the
+    // reply — chatting / add-question sub-flow / edit request. The
+    // detailed branching logic lives in the chat prompt; the state-recap
+    // here just hands control over.
+    nextTurnInstruction = renderPostGenerationInstruction(draft);
+  } else {
+    nextTurnInstruction = renderNextFieldInstruction(next);
+  }
+
+  const company = draft.extractedFields.scorecardContext;
+  const companyBlock = company
+    ? `# Company context (system-supplied — tailor your wording and chip suggestions, do NOT ask the recruiter for company info)
+
+Hiring at: ${company.name}${company.industry ? ` · ${company.industry}` : ""}${company.sizeRange ? ` · ${company.sizeRange} employees` : ""}
+${company.description ? `About: ${company.description}\n` : ""}`
+    : "";
+
+  return `${companyBlock}# Current scorecard state (system note — authoritative, follow strictly)
+
+Already filled: ${filledLine}.
+Still missing (required): ${missingLine}.
+${manualEditBlock}
+${nextTurnInstruction}`;
+}
+
+function renderNextFieldInstruction(next: RequiredField): string {
+  switch (next) {
+    case "name":
+      return 'Your next turn MUST ask about: name. Phrase it like "What should we call this scorecard? (e.g. \'Customer Service Rep Audio Interview\')". Set quickRepliesMode="single", nextField="name". Offer 2-3 plausible chips tailored to the company/industry context, plus the recruiter can type their own.';
+    case "role":
+      return 'Your next turn MUST ask about: role. Phrase it like "What role is this scorecard for?". Set quickRepliesMode="single", nextField="role". Offer 3-4 role chips relevant to the company context (e.g. "Customer Service Rep", "Sales Development Rep", "Account Manager"). User can also type their own.';
+    case "interviewType":
+      return 'Your next turn MUST ask about: interviewType. Phrase it like "What kind of interview is this — async audio, async video, or a live 2-way conversation?". Chips MUST be EXACTLY ["1-way audio", "1-way video", "2-way live"]. Set quickRepliesMode="single", nextField="interviewType".';
+    case "totalTimeLimit":
+      return 'Your next turn MUST ask about: totalTimeLimit. Phrase it like "How long should the whole interview take? (we\'ll budget per question from this)". Chips MUST be EXACTLY ["5 min", "10 min", "15 min", "30 min"]. Set quickRepliesMode="single", nextField="totalTimeLimit". The Panel agent parses chips into seconds.';
+    case "competencies":
+      // This branch is unreachable in the new ASK_PRIORITY_ORDER (which
+      // skips competencies), but kept for defensive completeness. If we
+      // somehow land here, fall through to the questions trigger so
+      // Agent 3 generates competencies + questions together.
+      return renderQuestionsTriggerInstruction();
+    case "questions":
+      return renderQuestionsTriggerInstruction();
+    default:
+      return `Your next turn MUST ask about: ${next}. Set quickRepliesMode="single", nextField="${next}".`;
+  }
+}
+
+// Combined-generation trigger: announces that Agent 3 is about to draft
+// the full scorecard (competencies + questions + mapping) in one shot.
+// The chat agent's text just narrates this; the Panel agent on its next
+// pass does the actual generation.
+function renderQuestionsTriggerInstruction(): string {
+  return 'Your next turn MUST trigger the full-scorecard generation. Phrase it like: "Got it — drafting your full scorecard now. I\'ll pick competencies tailored to this role, draft questions across Demo (warm-up), Default (role-specific scenarios), and Speech Processing (personality / language) groups, and map each question to the competencies it measures. Takes ~5-10s. You\'ll see it appear in the right panel; click anything to tweak." Set quickRepliesMode="single", nextField="questions", quickReplies=[]. The Panel agent will generate competencies AND questions AND mapping together on its next pass — you do NOT write competencies or questions in your text, just announce that they are being drafted.';
+}
+
+// Recap branch for after the scorecard is fully drafted. Hands routing
+// over to Agent 1's judgment (see chat prompt's "Handling post-generation
+// edit requests" section). Detects whether we're mid addQuestion sub-flow
+// based on the LAST assistant message's nextField so Agent 1 knows to
+// continue the flow rather than restarting it.
+function renderPostGenerationInstruction(draft: DraftState): string {
+  // Walk back to find the last assistant message and its nextField.
+  let lastAssistantNextField: string | undefined;
+  for (let i = draft.chatHistory.length - 1; i >= 0; i--) {
+    const m = draft.chatHistory[i]!;
+    if (m.role === "assistant") {
+      lastAssistantNextField = m.nextField;
+      break;
+    }
+  }
+  const compNames = (draft.extractedFields.competencies ?? [])
+    .map((c) => c.name)
+    .slice(0, 4);
+
+  // Mid sub-flow continuations — explicit per-state instructions so Agent 1
+  // doesn't have to infer the state from scratch each turn.
+  if (lastAssistantNextField === "addQuestion.topic") {
+    return `The user just answered your previous "What should this question be about?" question. Continue the addQuestion sub-flow: ask which group this question belongs to. Phrase like "Got it — '<topic from user reply>'. Which group should this go in?" Set nextField="addQuestion.group", quickRepliesMode="single", quickReplies EXACTLY=["Demo (warm-up)", "Default (main scenario)", "Personality (open-ended)"]. The user already gave you the topic — DON'T re-ask for it.`;
+  }
+  if (lastAssistantNextField === "addQuestion.group") {
+    return `The user just answered your previous "Which group?" question. Now trigger the actual append. Phrase like "Drafting one new question on <topic from the topic turn> for the <group from this turn> group…" Set nextField="addQuestion.finalize", quickRepliesMode="single", quickReplies=[]. The Panel agent on its next pass will craft and APPEND the single new question to the existing questions array (no full regeneration). DO NOT write the question text yourself.`;
+  }
+  if (lastAssistantNextField === "addQuestion.finalize") {
+    return `The addQuestion sub-flow completed on the previous turn — the Panel agent has already appended the new question. Confirm briefly to the recruiter ("Done — added Q<N>. Anything else?") and set nextField="done", quickReplies=[].`;
+  }
+
+  // Fallback: scorecard is generated, no sub-flow active. Agent 1 routes
+  // based on the user's most recent message.
+  return `The scorecard is fully drafted. Read the user's most recent message and route as follows:
+
+- If they're just chatting / acknowledging / asking an unrelated question ("looks good", "thanks", "what does X mean"), reply naturally. Set nextField="done", quickReplies=[]. The orchestrator will skip Agent 3 entirely for these.
+
+- If they're asking to ADD a question (e.g. "add another question", "I want one more question", "can we have a question about leadership"), enter the addQuestion sub-flow:
+  - If they ALREADY specified the topic in their message (e.g. "add a question about leadership"), skip directly to the group ask — set nextField="addQuestion.group", quickReplies EXACTLY=["Demo (warm-up)", "Default (main scenario)", "Personality (open-ended)"].
+  - Otherwise ask for the topic first — set nextField="addQuestion.topic", quickRepliesMode="single", quickReplies should be 3-4 of these competency names${compNames.length > 0 ? ` (${compNames.join(", ")})` : ""} plus a final "Custom — I'll describe" chip.
+
+- If they're asking for OTHER edits ("drop Q2", "make the questions more technical", "regenerate competencies", "change the time limits"), set nextField="questions" with a brief confirmation in your text. The Panel agent will read the conversation, apply the change, and re-emit the updated arrays.`;
+}
+
+function renderValue(field: RequiredField, fields: PartialScorecard): string {
+  const v = getRequiredFieldValue(fields, field);
+  if (field === "competencies" && Array.isArray(v)) {
+    return v
+      .map((c: { name?: string; importance?: number }) =>
+        c.importance != null ? `${c.name} (${c.importance})` : c.name ?? "?",
+      )
+      .join(", ");
+  }
+  if (field === "questions" && Array.isArray(v)) {
+    const groups = new Map<string, number>();
+    for (const q of v as Array<{ group?: string }>) {
+      const g = q.group ?? "?";
+      groups.set(g, (groups.get(g) ?? 0) + 1);
+    }
+    return `${v.length} questions (${Array.from(groups.entries()).map(([g, n]) => `${g}:${n}`).join(", ")})`;
+  }
+  if (field === "interviewType") {
+    return typeof v === "string" ? v : "?";
+  }
+  if (field === "totalTimeLimit") {
+    return typeof v === "number" ? `${Math.round(v / 60)} min` : "?";
+  }
+  if (typeof v === "string") return JSON.stringify(v);
+  return JSON.stringify(v);
+}
+
+// silence unused-import warnings if the codebase later trims state-recap
+export { isFilled, getByPath };

@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env
+.env.local
+*.log
+.DS_Store
+drafts.json
+logs/
+
+# Per-developer Claude Code permissions / state (can contain ad-hoc bash command
+# allowlists with sensitive args — keep local).
+.claude/settings.local.json

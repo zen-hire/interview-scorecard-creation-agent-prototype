@@ -1,0 +1,38 @@
+{
+  "name": "with-salary",
+  "userMessages": [
+    "Senior product designer",
+    "1",
+    "Full-time",
+    "Hybrid",
+    "London, UK",
+    "Tech",
+    "Figma, design systems, user research",
+    "Salary 60-80k EUR per year"
+  ],
+  "expectedFinalJson": {
+    "name": "Senior Product Designer",
+    "hiringLimit": 1,
+    "employmentType": "full-time",
+    "workingFrom": "hybrid",
+    "location": "London, UK",
+    "industry": "Tech",
+    "skills": [
+      { "name": "Figma", "importance": 3 },
+      { "name": "Design Systems", "importance": 3 },
+      { "name": "User Research", "importance": 3 }
+    ],
+    "salary": {
+      "from": 60000,
+      "to": 80000,
+      "currency": "EUR",
+      "period": "year",
+      "salaryType": "gross",
+      "public": false
+    },
+    "defaultLanguage": "en",
+    "companyLocationId": null,
+    "isJobDescriptionUpdated": false,
+    "requirements": { "ambition": { "isEnabled": false, "importance": 1 } }
+  }
+}
