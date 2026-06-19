@@ -412,7 +412,7 @@ function scorecardLooksGenerated(fields: PartialScorecard): boolean {
 //
 // Keywords are matched against word boundaries (case-insensitive) so
 // "added" matches but "ladder" doesn't.
-const EDIT_INTENT_REGEX = /\b(add|added|adding|remove|removed|removing|delete|deleting|change|changing|swap|swapping|replace|replacing|make|making|update|updating|edit|editing|drop|dropping|insert|inserting|tweak|tweaking|adjust|adjusting|fix|fixing|redo|redoing|regenerate|regen|more|another|fewer|less|shorter|longer|broader|narrower|different|else|instead)\b/i;
+const EDIT_INTENT_REGEX = /\b(add|added|adding|remove|removed|removing|delete|deleting|change|changing|swap|swapping|replace|replacing|make|making|update|updating|edit|editing|drop|dropping|insert|inserting|tweak|tweaking|adjust|adjusting|fix|fixing|redo|redoing|regenerate|regen|more|another|fewer|less|shorter|longer|broader|narrower|different|else|instead|ask|question|questions|include|including|cover|covering|rename|remap|reword|rephrase|want|wanna)\b/i;
 function looksLikeEditIntent(userMessage: string): boolean {
   if (!userMessage || userMessage.trim().length === 0) return false;
   return EDIT_INTENT_REGEX.test(userMessage);

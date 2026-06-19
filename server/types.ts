@@ -133,6 +133,11 @@ export interface DraftState {
   isComplete: boolean;
   totalLlmCostCents: number;
   lastManualEdit?: ManualEdit;
+  // How the recruiter wants to build the scorecard. "quick" = generate the
+  // full draft and let them tweak; "guided" = the agent walks them through
+  // reviewing competencies → questions → mapping step by step. Drives the
+  // state-recap's narration/review behavior. Defaults to "quick".
+  flowMode?: "quick" | "guided";
   createdAt: string;
   updatedAt: string;
 }

@@ -56,6 +56,10 @@ for (const line of lines) {
       if (e.rawToolCallArgs) console.log(`  toolArgs raw: ${trunc(e.rawToolCallArgs, 200)}`);
       break;
     case "agent3-response":
+      if (e.skipped) {
+        console.log(`[${ts}] AGENT3 SKIPPED (turn ${e.turnIdx})  reason=${e.reason ?? "?"}`);
+        break;
+      }
       console.log(
         `[${ts}] AGENT3 ${e.model} (turn ${e.turnIdx})  ${e.latencyMs}ms  ${e.parseOk ? "ok" : "PARSE FAIL"}  completion=${e.completionPercentage}%  changed=${(e.changedFields || []).join(",")}`,
       );
@@ -93,7 +97,9 @@ for (const line of lines) {
 }
 
 function trunc(s: string, n: number) {
-  return s.length > n ? s.slice(0, n) + "…" : s;
+  if (s == null) return "";
+  const str = typeof s === "string" ? s : String(s);
+  return str.length > n ? str.slice(0, n) + "…" : str;
 }
 function indent(s: string, pad: string) {
   return s

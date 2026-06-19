@@ -53,6 +53,7 @@ class DraftStore {
         quickRepliesMode?: "single" | "multi";
         nextField?: string;
       };
+      flowMode?: "quick" | "guided";
     },
   ): DraftState {
     const now = new Date().toISOString();
@@ -97,6 +98,7 @@ class DraftStore {
       completionPercentage: 0,
       isComplete: false,
       totalLlmCostCents: 0,
+      flowMode: seed?.flowMode ?? "quick",
       createdAt: now,
       updatedAt: now,
     };

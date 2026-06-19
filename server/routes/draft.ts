@@ -7,11 +7,45 @@ import { generateJobDescription } from "../agents/job-description-agent.js";
 
 export const draftRouter = Router();
 
-draftRouter.post("/", (_req, res) => {
-  const draft = draftStore.create("chat");
+// Create a draft. Body is OPTIONAL and backward-compatible:
+//   {}  → blank chat draft with the generic opening greeting (original behaviour)
+//   { extractedFields?, openingMessage?, mode? }
+//        → a PRE-SEEDED draft. This is the embedding seam: an external caller
+//          (e.g. the position-creation agent) hands us the role + competencies it
+//          already collected, plus a context-aware opening line, so the recruiter
+//          continues straight into interview-specific questions instead of starting
+//          from scratch. draftStore.create() already supports the seed; this route
+//          just exposes it. See CONTRACT.md.
+draftRouter.post("/", (req, res) => {
+  const body = (req.body ?? {}) as {
+    mode?: unknown;
+    extractedFields?: unknown;
+    openingMessage?: unknown;
+    flowMode?: unknown;
+  };
+  const mode =
+    body.mode === "upload" || body.mode === "template" ? body.mode : "chat";
+  const flowMode: "quick" | "guided" =
+    body.flowMode === "guided" ? "guided" : "quick";
+  const seed =
+    body.extractedFields || body.openingMessage
+      ? {
+          extractedFields:
+            body.extractedFields && typeof body.extractedFields === "object"
+              ? (body.extractedFields as never)
+              : undefined,
+          openingMessage:
+            body.openingMessage && typeof body.openingMessage === "object"
+              ? (body.openingMessage as never)
+              : undefined,
+          flowMode,
+        }
+      : undefined;
+  const draft = draftStore.create(mode, seed);
   void logEvent(draft.draftId, "draft-created", {
     mode: draft.mode,
     userId: draft.userId,
+    seeded: Boolean(seed),
   });
   const seeded = draft.chatHistory[0];
   if (seeded) {

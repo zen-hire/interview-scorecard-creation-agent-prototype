@@ -33,6 +33,7 @@ function isFilled(v: unknown): boolean {
 export function buildStateRecap(draft: DraftState): string {
   const { filled, missing } = computeCompletion(draft.extractedFields);
   const next = nextRequiredField(draft.extractedFields);
+  const guided = draft.flowMode === "guided";
 
   const filledLine =
     filled.length === 0
@@ -58,7 +59,7 @@ export function buildStateRecap(draft: DraftState): string {
     // here just hands control over.
     nextTurnInstruction = renderPostGenerationInstruction(draft);
   } else {
-    nextTurnInstruction = renderNextFieldInstruction(next);
+    nextTurnInstruction = renderNextFieldInstruction(next, guided);
   }
 
   const company = draft.extractedFields.scorecardContext;
@@ -77,7 +78,10 @@ ${manualEditBlock}
 ${nextTurnInstruction}`;
 }
 
-function renderNextFieldInstruction(next: RequiredField): string {
+function renderNextFieldInstruction(
+  next: RequiredField,
+  guided: boolean,
+): string {
   switch (next) {
     case "name":
       return 'Your next turn MUST ask about: name. Phrase it like "What should we call this scorecard? (e.g. \'Customer Service Rep Audio Interview\')". Set quickRepliesMode="single", nextField="name". Offer 2-3 plausible chips tailored to the company/industry context, plus the recruiter can type their own.';
@@ -92,9 +96,9 @@ function renderNextFieldInstruction(next: RequiredField): string {
       // skips competencies), but kept for defensive completeness. If we
       // somehow land here, fall through to the questions trigger so
       // Agent 3 generates competencies + questions together.
-      return renderQuestionsTriggerInstruction();
+      return renderQuestionsTriggerInstruction(guided);
     case "questions":
-      return renderQuestionsTriggerInstruction();
+      return renderQuestionsTriggerInstruction(guided);
     default:
       return `Your next turn MUST ask about: ${next}. Set quickRepliesMode="single", nextField="${next}".`;
   }
@@ -104,7 +108,10 @@ function renderNextFieldInstruction(next: RequiredField): string {
 // the full scorecard (competencies + questions + mapping) in one shot.
 // The chat agent's text just narrates this; the Panel agent on its next
 // pass does the actual generation.
-function renderQuestionsTriggerInstruction(): string {
+function renderQuestionsTriggerInstruction(guided: boolean): string {
+  if (guided) {
+    return 'Your next turn MUST trigger the full-scorecard generation AND open the guided review. The recruiter chose the GUIDED path — they want to review the scorecard with you step by step. Phrase it like: "Drafting your scorecard now — competencies, questions across Demo / Default / Speech groups, and the question→competency mapping. Then we\'ll go through it together. First up: do the competencies I\'m measuring look right for this role?" Set nextField="questions", quickRepliesMode="single", quickReplies=["Competencies look good", "Let me adjust a competency"]. The Panel agent generates everything on this same pass; you do NOT write the competencies/questions in your text — just announce the draft and ask the first review question (about competencies).';
+  }
   return 'Your next turn MUST trigger the full-scorecard generation. Phrase it like: "Got it — drafting your full scorecard now. I\'ll pick competencies tailored to this role, draft questions across Demo (warm-up), Default (role-specific scenarios), and Speech Processing (personality / language) groups, and map each question to the competencies it measures. Takes ~5-10s. You\'ll see it appear in the right panel; click anything to tweak." Set quickRepliesMode="single", nextField="questions", quickReplies=[]. The Panel agent will generate competencies AND questions AND mapping together on its next pass — you do NOT write competencies or questions in your text, just announce that they are being drafted.';
 }
 
@@ -137,6 +144,30 @@ function renderPostGenerationInstruction(draft: DraftState): string {
   }
   if (lastAssistantNextField === "addQuestion.finalize") {
     return `The addQuestion sub-flow completed on the previous turn — the Panel agent has already appended the new question. Confirm briefly to the recruiter ("Done — added Q<N>. Anything else?") and set nextField="done", quickReplies=[].`;
+  }
+
+  // Guided path: proactively walk the recruiter through reviewing the drafted
+  // scorecard, one aspect per turn. Stops once the agent has concluded the
+  // review (its previous nextField was "done") so it doesn't loop forever.
+  const guided = draft.flowMode === "guided";
+  if (guided && lastAssistantNextField !== "done") {
+    const compList = compNames.length > 0 ? compNames.join(", ") : "the chosen competencies";
+    return `The recruiter chose the GUIDED path — walk them through the drafted scorecard ONE aspect at a time, using the ACTUAL current state above (real competency and question names, never placeholders).
+
+⚠️ NEVER claim a change happened unless it shows in the state note above. Do not say "added/updated/swapped/removed" for something not yet reflected there. (See the anti-hallucination rule in your system prompt.)
+
+Review order — advance one aspect per turn:
+  1. Competencies — are these (${compList}${(draft.extractedFields.competencies ?? []).length > compNames.length ? ", …" : ""}) right for the role? Chips like ["These look right", "Swap one out", "Add a competency"].
+  2. Questions — do the drafted questions fit the role and the time budget? Chips like ["Questions look good", "Make one more technical", "Drop one"].
+  3. Mapping — does each question measure the right competencies? Chips like ["Mapping looks right", "Remap a question"].
+
+Route the recruiter's latest message:
+  - APPROVAL ("looks good", "yes", "these look right") → acknowledge briefly and advance to the next unreviewed aspect with its chips. After mapping is approved (or they say "finalize"/"done"), set nextField="done", quickReplies=["Finalize"], tell them to finalize from the panel.
+  - ADD A QUESTION ("add a question about X", "ask about X", "I want a question on X") → DO NOT say it's added; it isn't yet. Enter the addQuestion sub-flow: if they named the topic, ask which group — set nextField="addQuestion.group", quickReplies EXACTLY ["Demo (warm-up)", "Default (main scenario)", "Personality (open-ended)"]; if they didn't name a topic, set nextField="addQuestion.topic" and ask what it should be about.
+  - SPECIFIC edit ("drop Q2", "make Q1 more technical", "rename competency X to Y") → set nextField="questions" and confirm in PAST TENSE describing the NEW state (Agent 3 applies it before the recruiter reads your text).
+  - VAGUE change ("let me adjust a competency", "change something", "tweak it") → you do NOT yet know what to change. ASK which competency/question and what change. Set nextField="questions" only AFTER they specify. For now keep the review aspect and quickReplies relevant to the question you're asking. NEVER reply "I've updated …".
+
+Keep "text" under 60 words.`;
   }
 
   // Fallback: scorecard is generated, no sub-flow active. Agent 1 routes
