@@ -7,8 +7,26 @@ import { generateJobDescription } from "../agents/job-description-agent.js";
 
 export const draftRouter = Router();
 
-draftRouter.post("/", (_req, res) => {
-  const draft = draftStore.create("chat");
+draftRouter.post("/", (req, res) => {
+  // A position-creation agent (or the JD path) may seed the draft with the
+  // real role/competencies via the request body:
+  //   { extractedFields?, openingMessage?, ... }
+  // Mirror the JD seed pattern (see routes/extract-jd.ts) so the seeded
+  // role/competencies survive — without this, the body is discarded and the
+  // draft falls back to the hardcoded default greeting in draft-store.ts.
+  const { extractedFields, openingMessage } = (req.body ?? {}) as {
+    extractedFields?: import("../types.js").PartialPosition;
+    openingMessage?: {
+      content: string;
+      quickReplies?: string[];
+      quickRepliesMode?: "single" | "multi";
+      nextField?: string;
+    };
+  };
+  const draft = draftStore.create(
+    "chat",
+    extractedFields || openingMessage ? { extractedFields, openingMessage } : undefined,
+  );
   void logEvent(draft.draftId, "draft-created", {
     mode: draft.mode,
     userId: draft.userId,
