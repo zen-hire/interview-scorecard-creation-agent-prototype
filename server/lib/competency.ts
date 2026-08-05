@@ -294,3 +294,66 @@ export function constrainToInheritedSet(fields: PartialScorecard): ConstrainResu
   if (!changed) return { fields, invented, changed: false };
   return { fields: { ...fields, questions: nextQuestions }, invented, changed: true };
 }
+
+// ---------------------------------------------------------------------------
+// ZEN-327 AC2 — identity has to SURVIVE a round-trip through the model
+// ---------------------------------------------------------------------------
+
+/**
+ * Restore the identity/provenance fields on competencies the model re-emitted.
+ *
+ * THE BUG THIS PREVENTS: the panel extractor asks the model for the whole
+ * `extractedFields` snapshot each turn, and `mergePreserve` REPLACES arrays
+ * wholesale. So the moment the model re-emits `competencies` without echoing
+ * `id` — which models routinely do with fields they see no use for — every
+ * inherited competency silently loses the identity ZEN-327 exists to carry. One
+ * turn of conversation and the link back to the position is gone, with nothing
+ * anywhere saying so.
+ *
+ * Matching is by name (case-insensitively), the only stable handle the model
+ * reliably preserves.
+ *
+ * WHAT IS RESTORED vs WHAT IS LEFT ALONE — the line is "could the recruiter
+ * legitimately have asked for this change?":
+ *   - RESTORED: `id` and `source`. Provenance. The model has no business
+ *     authoring them and the recruiter never edits them.
+ *   - LEFT ALONE: `name`, `description`, `category`, `importance`. The wizard is
+ *     an edit loop — "make Communication a 5", "reword that definition" are
+ *     supported moves — so pinning these would break legitimate edits. AC1's
+ *     "verbatim" is about the GENERATION move not re-rolling the set, not about
+ *     freezing the scorecard against its own recruiter.
+ *   - RE-DERIVED: `classification`, always from whatever `category` ends up
+ *     being, so the two can never drift apart.
+ */
+export function reconcileCompetencies(
+  prev: CompetencyItem[] | undefined,
+  next: CompetencyItem[] | undefined,
+): CompetencyItem[] | undefined {
+  if (!Array.isArray(next)) return next;
+  const prevByName = new Map<string, CompetencyItem>();
+  for (const c of prev ?? []) {
+    if (c && typeof c.name === "string") prevByName.set(nameKey(c.name), c);
+  }
+
+  return next.map((c) => {
+    if (!c || typeof c.name !== "string") return c;
+    const before = prevByName.get(nameKey(c.name));
+    const category = coerceCategory(c.category) ?? before?.category;
+    const id = c.id ?? before?.id;
+    const source = coerceSource(c.source) ?? before?.source;
+    const description = normalizeDescription(c.description);
+
+    const out: CompetencyItem = { ...c };
+    if (id !== undefined) out.id = id;
+    if (source !== undefined) out.source = source;
+    if (category !== undefined) {
+      out.category = category;
+      out.classification = classificationFor(category);
+    }
+    // An absent-or-blank description must end up ABSENT, never "" — see
+    // normalizeDescription for why the empty string is worse than nothing.
+    if (description !== undefined) out.description = description;
+    else delete out.description;
+    return out;
+  });
+}

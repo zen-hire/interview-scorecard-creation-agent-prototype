@@ -7,6 +7,7 @@ import { modelPlanFor, extractJsonObject } from "../lib/gateway.js";
 import { callLlmJson } from "../lib/llm-client.js";
 import { HEALTH_LOG_ID, logEvent } from "../lib/session-log.js";
 import { PANEL_SYSTEM_PROMPT } from "../prompts/panel-extractor.prompt.js";
+import { normalizeCompetencies, reconcileCompetencies } from "../lib/competency.js";
 import { ChatMessage, ManualEdit, PartialScorecard } from "../types.js";
 
 export interface PanelExtractorResult {
@@ -37,9 +38,27 @@ export interface RunPanelExtractorArgs {
 export async function runPanelExtractor(
   args: RunPanelExtractorArgs,
 ): Promise<PanelExtractorResult> {
+  // ZEN-327 AC5 — normalize the competencies BEFORE they are serialised into the
+  // prompt, so "no description" and "a description of whitespace" are literally
+  // the same input by the time the model reads them. Leaving the model to spot
+  // the difference is the failure this ticket is about: it treats `"   "` as a
+  // definition that means nothing and writes a question about nothing, whereas
+  // an absent key makes it fall back to the name, which is what we want.
+  //
+  // Idempotent — the seam already normalized what it received; this covers the
+  // paths that did not come through the seam (manual edits, model echoes).
+  const currentExtractedFields: PartialScorecard = Array.isArray(
+    args.currentExtractedFields.competencies,
+  )
+    ? {
+        ...args.currentExtractedFields,
+        competencies: normalizeCompetencies(args.currentExtractedFields.competencies),
+      }
+    : args.currentExtractedFields;
+
   const userPayload = JSON.stringify({
     chatHistory: args.chatHistory.map((m) => ({ role: m.role, content: m.content })),
-    currentExtractedFields: args.currentExtractedFields,
+    currentExtractedFields,
     lastManualEdit: args.lastManualEdit ?? null,
   });
 
@@ -85,7 +104,10 @@ export async function runPanelExtractor(
       rawResponse: truncateForLog(raw),
     });
     return {
-      extractedFields: args.currentExtractedFields,
+      // The normalized copy, not the raw input: a parse failure should still
+      // leave the draft in the canonical shape rather than reinstating a blank
+      // description the caller happened to pass in.
+      extractedFields: currentExtractedFields,
       completionPercentage: 0,
       isComplete: false,
       changedFields: [],
@@ -105,9 +127,27 @@ export async function runPanelExtractor(
   // them in full; if it accidentally returns a partial array we'd lose
   // data, but the prompt is clear and this is defence-in-depth only.
   parsed.extractedFields = mergePreserve(
-    args.currentExtractedFields,
+    currentExtractedFields,
     parsed.extractedFields ?? {},
   );
+
+  // ZEN-327 AC2 — put identity back on.
+  //
+  // `mergePreserve` REPLACES arrays, so a model that re-emits `competencies`
+  // without echoing `id` wipes the catalog identity of every inherited
+  // competency — one turn of conversation and the link back to the position is
+  // gone, silently. Reconciling by name restores `id`/`source` and re-derives
+  // `classification`, while leaving the fields a recruiter may legitimately have
+  // asked to change.
+  if (Array.isArray(parsed.extractedFields.competencies)) {
+    parsed.extractedFields = {
+      ...parsed.extractedFields,
+      competencies: reconcileCompetencies(
+        currentExtractedFields.competencies,
+        parsed.extractedFields.competencies,
+      ),
+    };
+  }
 
   parsed.diag = {
     model: res.model,

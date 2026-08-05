@@ -16,14 +16,19 @@
 //                     defect is logged at ERROR.
 //   ZEN-322 AC5     — seeded-but-empty refuses to generate; bare-unseeded still
 //                     generates and warns.
-//   ZEN-327 AC5     — a missing / empty / whitespace-only description normalizes
-//                     to the same absent state, so it can fall back to the name.
+//   ZEN-327 AC2     — the competency id (and source) survive a round-trip
+//                     through the model, so identity is not silently lost.
+//   ZEN-327 AC3     — competency DESCRIPTIONS reach the question-generation step,
+//                     not just the names.
+//   ZEN-327 AC5/AC6 — a missing / empty / whitespace-only description normalizes
+//                     to the same absent state and falls back to the name.
 
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type OpenAI from "openai";
 import { draftStore } from "../server/draft-store.js";
 import { runChatTurn, SseEvent } from "../server/orchestrator.js";
+import { runPanelExtractor } from "../server/agents/panel-extractor.js";
 import {
   resetLlmTransport,
   setLlmTransport,
@@ -35,6 +40,7 @@ import {
   constrainToInheritedSet,
   normalizeCompetencies,
   normalizeDescription,
+  reconcileCompetencies,
 } from "../server/lib/competency.js";
 import { PANEL_SYSTEM_PROMPT } from "../server/prompts/panel-extractor.prompt.js";
 import { CompetencyItem, PartialScorecard } from "../server/types.js";
@@ -656,6 +662,140 @@ section("AC5 — seeded-but-empty refuses; bare-unseeded generates with a warnin
 }
 
 // ===========================================================================
+// 5. ZEN-327 AC3 — descriptions reach the question-generation step
+// ===========================================================================
+
+section("ZEN-327 AC3 — descriptions are in the payload handed to the generator");
+
+{
+  let capturedUserPayload = "";
+  setLlmTransport(async (body) => {
+    const msgs = (body.messages ?? []) as { role: string; content: string }[];
+    capturedUserPayload = msgs.find((m) => m.role === "user")?.content ?? "";
+    return completion(String(body.model), PANEL_NOOP);
+  });
+  await runPanelExtractor({
+    chatHistory: [
+      {
+        role: "assistant",
+        content: "Drafting…",
+        nextField: "questions",
+        timestamp: new Date().toISOString(),
+      },
+    ],
+    currentExtractedFields: { competencies: SEEDED_COMPETENCIES },
+    lastManualEdit: null,
+    draftId: null,
+  });
+  resetLlmTransport();
+
+  check(
+    "the competency NAME is in the generator's payload",
+    capturedUserPayload.includes("Communication"),
+  );
+  check(
+    "AC3 — the competency DESCRIPTION is in the generator's payload, not just the name",
+    capturedUserPayload.includes("STAKEHOLDERS"),
+    "description text was not found in the user payload",
+  );
+  check(
+    "the id travels with it (identity, ZEN-327 AC2)",
+    capturedUserPayload.includes("md_d4e5f6"),
+  );
+  check(
+    "a competency with no description does not emit an empty one",
+    !capturedUserPayload.includes('"description":""') &&
+      !capturedUserPayload.includes('"description":" "'),
+  );
+}
+
+{
+  // AC5 — blank descriptions must be normalised out BEFORE the model sees them,
+  // so "blank" and "missing" are indistinguishable to the prompt.
+  let capturedUserPayload = "";
+  setLlmTransport(async (body) => {
+    const msgs = (body.messages ?? []) as { role: string; content: string }[];
+    capturedUserPayload = msgs.find((m) => m.role === "user")?.content ?? "";
+    return completion(String(body.model), PANEL_NOOP);
+  });
+  const result = await runPanelExtractor({
+    chatHistory: [],
+    currentExtractedFields: {
+      competencies: [
+        { name: "Blank One", description: "   ", importance: 3, willBeScoredByAi: true },
+        { name: "Empty One", description: "", importance: 3, willBeScoredByAi: true },
+        { name: "Absent One", importance: 3, willBeScoredByAi: true },
+      ],
+    },
+    lastManualEdit: null,
+    draftId: null,
+  });
+  resetLlmTransport();
+
+  check(
+    "AC5 — no whitespace-only description reaches the model",
+    !/"description"\s*:\s*"\s*"/.test(capturedUserPayload),
+    capturedUserPayload.slice(0, 400),
+  );
+  check(
+    "AC5 — all three names still reach the model, so each falls back to its name",
+    ["Blank One", "Empty One", "Absent One"].every((n) => capturedUserPayload.includes(n)),
+  );
+  check(
+    "AC5/AC6 — a description-less competency set does not crash the extractor",
+    result.extractedFields.competencies?.length === 3,
+    JSON.stringify(result.extractedFields.competencies),
+  );
+}
+
+// ===========================================================================
+// 6. ZEN-327 AC2 — identity survives a round-trip through the model
+// ===========================================================================
+
+section("ZEN-327 AC2 — id/source survive a model round-trip");
+
+{
+  // The realistic failure: the model re-emits competencies but drops the fields
+  // it saw no use for.
+  const modelEcho: CompetencyItem[] = [
+    { name: "React", description: "Builds UIs.", importance: 5, willBeScoredByAi: true },
+    {
+      name: "communication",
+      description: "  ",
+      category: "Job Related Skills - Soft",
+      importance: 4,
+      willBeScoredByAi: true,
+    },
+  ];
+  const reconciled = reconcileCompetencies(SEEDED_COMPETENCIES, modelEcho) ?? [];
+
+  eq("the id is restored after the model dropped it", reconciled[0]?.id, "md_a1b2c3");
+  eq("the source is restored too", reconciled[0]?.source, "match");
+  eq(
+    "the category is restored when the model omitted it",
+    reconciled[0]?.category,
+    "Job Related Skills - Hard",
+  );
+  eq("classification is re-derived from the category", reconciled[0]?.classification, "hard");
+  eq("matching is case-insensitive, so a re-cased name still reconciles", reconciled[1]?.id, "md_d4e5f6");
+  eq(
+    "classification is re-derived, never trusted from the model",
+    reconciled[1]?.classification,
+    "soft",
+  );
+  check(
+    "a blanked description does not survive as an empty string",
+    reconciled[1] !== undefined && reconciled[1].description === undefined,
+    JSON.stringify(reconciled[1]),
+  );
+  eq(
+    "a recruiter-legitimate importance edit is NOT reverted",
+    reconciled[0]?.importance,
+    5,
+  );
+}
+
+// ===========================================================================
 // 7. ZEN-322 AC6/AC8 — the prompt no longer teaches the English trio
 // ===========================================================================
 
@@ -707,6 +847,55 @@ section("AC6/AC8 — the panel prompt neither generates competencies nor the Eng
     "the prompt only ever names production's real categories",
     !/"category":\s*"Soft"/.test(PANEL_SYSTEM_PROMPT) &&
       PANEL_SYSTEM_PROMPT.includes("Job Related Skills - Hard"),
+  );
+}
+
+// ===========================================================================
+// 8. ZEN-327 AC3/AC4/AC6 — the prompt actually directs the model to the description
+// ===========================================================================
+
+section("ZEN-327 AC3/AC4/AC6 — the prompt directs the model to read descriptions");
+
+{
+  check(
+    "AC3 — the prompt tells the model to READ each competency's description",
+    /READ each competency's `description`/i.test(PANEL_SYSTEM_PROMPT),
+  );
+  check(
+    "AC3 — it says to do so BEFORE writing questions, not only when scoring",
+    /before you write anything|Before writing any question/i.test(PANEL_SYSTEM_PROMPT),
+  );
+  check(
+    "AC3 — it explains that the same word means different things at different companies",
+    /same word means different things/i.test(PANEL_SYSTEM_PROMPT),
+  );
+  check(
+    "AC4 — the prompt forbids restating the description in rubrics[].context",
+    /DO NOT RESTATE THE COMPETENCY'S `description`/i.test(PANEL_SYSTEM_PROMPT),
+  );
+  check(
+    "AC4 — it asks for what is specific to THIS question instead",
+    /specific to THIS QUESTION/i.test(PANEL_SYSTEM_PROMPT),
+  );
+  check(
+    "AC5 — the prompt states the no-description fallback to the name",
+    /fall back to its `name`/i.test(PANEL_SYSTEM_PROMPT),
+  );
+  check(
+    "AC5 — and says a missing description is normal, not an error",
+    /Do not treat the absence as an error/i.test(PANEL_SYSTEM_PROMPT),
+  );
+  check(
+    "AC6 — the prompt states that the description INFORMS and the name GOVERNS",
+    /The description INFORMS; the name GOVERNS/.test(PANEL_SYSTEM_PROMPT),
+  );
+  check(
+    "AC6 — a thin description is explicitly told not to override a clear name",
+    /THIN or vague description does NOT override a clear name/i.test(PANEL_SYSTEM_PROMPT),
+  );
+  check(
+    "AC2 — the id is never presented to the model as something to look up",
+    !/look ?up/i.test(PANEL_SYSTEM_PROMPT),
   );
 }
 

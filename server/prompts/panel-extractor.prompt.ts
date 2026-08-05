@@ -28,6 +28,26 @@
 // ZEN-322 AC8 also removed this prompt's competency-GENERATION section and its
 // category heuristic: competencies now arrive inherited from the position, with
 // their categories already set, so there was nothing left for either to do.
+//
+// ---------------------------------------------------------------------------
+// ZEN-327 — why "Step 1b" makes the model read each competency's description.
+//
+// Two AI steps handle the same competency and were given DIFFERENT information
+// about it. The agent WRITING the question saw the competency NAME only. The ML
+// scorer GRADING the answer sees `competence_name` + `competence_description` +
+// `competence_context`.
+//
+// So when a company's "Communication" description emphasises STAKEHOLDER
+// communication, and the question-writer — seeing only the word
+// "Communication" — writes about WRITTEN CLARITY, the candidate is graded on a
+// dimension the question never probed. Nothing surfaces this: both halves look
+// entirely fine in isolation, the scorecard reads well, and the score is simply
+// wrong. It is a correctness defect, and an invisible one.
+//
+// Feeding the description to the author aligns the author with the grader. That
+// is the whole argument. The data was already arriving in
+// `currentExtractedFields.competencies` — but data arriving is not the same as
+// the model being told to use it, which is what Step 1b is for.
 // ---------------------------------------------------------------------------
 
 export const PANEL_SYSTEM_PROMPT = `You are a background extraction agent for an interview scorecard wizard. After each conversation turn, you read the conversation so far and emit an UPDATED extractedFields object for the recruiter's right-panel view. Your output is a rolling snapshot — Agent 2 (the final extractor) will do a fresh canonical pass at submission time, so you do not need to be perfect.
@@ -114,6 +134,23 @@ When the chat agent's most recent message had \`nextField: "questions"\`, you ar
 - Carry every field through untouched: \`id\`, \`name\`, \`description\`, \`category\`, \`classification\`, \`source\`, \`importance\`, \`willBeScoredByAi\`.
 - Change the list ONLY when the recruiter explicitly asks for a specific change in the conversation ("drop Communication", "add Negotiation", "make React a 5"). Their instruction is the only thing that may edit it.
 
+## Step 1b — READ each competency's \`description\` before you write anything
+
+⚠️ This is the single most important instruction for question quality.
+
+Each inherited competency may carry a \`description\` — the hiring company's own definition of what that competency MEANS to them. **The same word means different things at different companies**, and the candidate is graded against the description, not against the word. Before writing any question, read the description of every competency you are about to measure, and write toward THAT definition.
+
+Worked example. Two companies both list "Communication":
+  - one describes it as *"keeps stakeholders aligned, proactively surfaces risk to product and design"*
+  - the other as *"writes clear, concise technical documentation"*
+
+A question about written clarity is a good question for the second company and the WRONG question for the first — and it will be scored against stakeholder alignment, which the candidate was never asked about. Nothing in the output will look wrong; it will simply measure the wrong thing.
+
+Rules:
+- Where a \`description\` is present, let it drive the SUBSTANCE of every question that measures that competency, and of that competency's rubric context.
+- Where a competency has NO \`description\`, fall back to its \`name\` and interpret it in the ordinary professional sense. This is normal and expected — competencies created from an unmatched skill often have no description. Do not treat the absence as an error, do not invent a definition and attribute it to the company, and do not produce a weaker question because of it.
+- A THIN or vague description does NOT override a clear name. The description INFORMS; the name GOVERNS. If a description is generic ("important for this role"), empty of content, or seems to contradict a clear, well-understood name, trust the name and treat the description as a weak hint. Never write a question about something the name plainly is not.
+
 ## Step 2 — generate questions across ALL THREE groups, measuring ONLY the inherited competencies
 
 ### Demo group (1 question)
@@ -141,7 +178,11 @@ When the chat agent's most recent message had \`nextField: "questions"\`, you ar
     { "competencyName": "Communication", "context": null }
   ]
   \`\`\`
-  \`context\` is a 1-2 sentence evaluation note tailored to THIS question — what specifically to look for when scoring this competency on this question. Set \`context: null\` only when the competency is generic enough that no per-question guidance helps. The \`rubrics\` array MUST be present on every default-group question even if some contexts are null — it wires the scoring UI to per-(question, competency) rubric editing. Length(rubrics) MUST EQUAL length(competenciesMeasured).
+  \`context\` is a 1-2 sentence evaluation note tailored to THIS question — what specifically to look for when scoring this competency on this question.
+
+  ⚠️ DO NOT RESTATE THE COMPETENCY'S \`description\`. The scorer already has the description; repeating it back adds nothing and wastes the one field that could have said something useful. \`context\` must add what is specific to THIS QUESTION: which part of the answer evidences the competency, what a strong answer does here that a weak one does not, what to discount. Before writing it, ask "would this sentence be equally true of every other question measuring this competency?" — if yes, it is a restatement, so either sharpen it to this question or set it to \`null\`.
+
+  Set \`context: null\` when the competency is generic enough that no per-question guidance helps, or when everything worth saying is already in the description. The \`rubrics\` array MUST be present on every default-group question even if some contexts are null — it wires the scoring UI to per-(question, competency) rubric editing. Length(rubrics) MUST EQUAL length(competenciesMeasured).
 
 ### Speech Processing group (3-4 questions)
 
