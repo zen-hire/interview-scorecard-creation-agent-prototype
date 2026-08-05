@@ -6,7 +6,8 @@ import { randomUUID } from "node:crypto";
 import { DraftState, PartialPosition } from "./types.js";
 import { computeCompletion } from "./lib/completion.js";
 import { loadCompanyContext } from "./lib/company-context.js";
-import { normalizeCompetencies } from "./lib/competency.js";
+import { constrainToInheritedSet, normalizeCompetencies } from "./lib/competency.js";
+import { logEvent } from "./lib/session-log.js";
 
 class DraftStore {
   private store = new Map<string, DraftState>();
@@ -116,6 +117,8 @@ class DraftStore {
       completionPercentage: 0,
       isComplete: false,
       totalLlmCostCents: 0,
+      // ZEN-322 AC5 — remember HOW this draft was born. See DraftState.seeded.
+      seeded: Boolean(seed),
       flowMode: seed?.flowMode ?? "quick",
       createdAt: now,
       updatedAt: now,
@@ -141,10 +144,37 @@ class DraftStore {
     return draft;
   }
 
-  // Replace extractedFields wholesale (Agent 3 output) and recompute completion.
+  /**
+   * Replace extractedFields wholesale (Agent 3 output) and recompute completion.
+   *
+   * ZEN-322 AC4 — this is the CHOKEPOINT for the inherited-set guard, and it is
+   * here rather than at any one call site on purpose. Every path that writes
+   * AI-generated fields lands here: the post-user panel pass, the auto-fire
+   * generation pass, and the deterministic chip fast-path. Guarding one of them
+   * would leave the other two open, and the next code path anyone adds would be
+   * open by default. Guarding the store means a question can never reach a draft
+   * measuring a competency the scorecard does not have, however it got there.
+   *
+   * The chip fast-path never touches competencies or questions, so the guard is
+   * a cheap no-op there rather than a special case.
+   */
   setExtractedFields(id: string, fields: PartialPosition): DraftState | undefined {
     const draft = this.store.get(id);
     if (!draft) return undefined;
+
+    const guarded = constrainToInheritedSet(fields);
+    for (const bad of guarded.invented) {
+      console.error(
+        `[draft-store] question ${bad.questionIndex} measured "${bad.name}", which is not an inherited competency — stripped`,
+      );
+      void logEvent(id, "competency.invented", {
+        draftId: id,
+        name: bad.name,
+        questionIndex: bad.questionIndex,
+      });
+    }
+    fields = guarded.fields;
+
     draft.extractedFields = fields;
     const { percentage, isComplete } = computeCompletion(fields);
     draft.completionPercentage = percentage;

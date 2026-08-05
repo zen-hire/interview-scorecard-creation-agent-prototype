@@ -51,7 +51,22 @@ export type SessionEventType =
   /** info — the shrink-don't-drop time-budget enforcer rewrote question timings. */
   | "timebudget.clamped"
   /** error — a /api/health probe found a configured model that rejects our request shape. */
-  | "health.model.probe.failed";
+  | "health.model.probe.failed"
+  // ---- ZEN-322 competency-inheritance events ----
+  // Same dotted convention as the ZEN-317 block above, for the same reason:
+  // `jq 'select(.type|startswith("competenc"))'` reads the whole inheritance
+  // story of a session in one pass.
+  /** info — the draft was seeded with competencies from a position. */
+  | "competencies.inherited"
+  /** warn — generation was attempted with no seeded competencies. */
+  | "competencies.missing"
+  /**
+   * error — the AI put a name in `competenciesMeasured` that is not in the
+   * inherited set. Deliberately ERROR, not WARN: with competencies now
+   * inherited rather than authored, an invented name is a defect signal (the
+   * prompt drifted, or the guard was bypassed), not routine noise.
+   */
+  | "competency.invented";
 
 /**
  * Synthetic draft id for events that belong to no draft — today only the

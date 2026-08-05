@@ -44,14 +44,30 @@ export function getRequiredFieldValue(
 function isRequiredFieldFilled(key: RequiredField, value: unknown): boolean {
   if (!isFilled(value)) return false;
   if (key === "competencies") {
-    // Filled when at least one competency with a name + importance exists.
+    // ZEN-322 AC7 — "competencies filled" means INHERITED COMPETENCIES ARE
+    // PRESENT. Since ZEN-322 nothing else authors this array: the panel agent no
+    // longer generates competencies, so anything in here either came from the
+    // position or was added by the recruiter on purpose. "At least one usable
+    // name" is therefore already the inheritance check — there is no separate
+    // set to look at.
+    //
+    // Deliberately NOT gated on the provenance markers (`id` / `source`). Doing
+    // that would make the gate unsatisfiable on an unseeded draft, which still
+    // has to reach Continue for this repo's own smoke and canned-scenario tests
+    // — and AC5 keeps that path legal, merely warned about. The refusal that
+    // protects the seeded path lives in the orchestrator's generation gate,
+    // which is where it can distinguish the two cases; this gate cannot.
     const arr = value as CompetencyItem[];
     return arr.some((c) => typeof c.name === "string" && c.name.trim().length > 0);
   }
   if (key === "questions") {
-    // Filled when at least one question exists for each of the three
-    // groups (Demo, Default, Speech Processing). Looser than production
-    // but enough to unlock Continue for V1.
+    // ⚠️ TICKET A3 OWNS THIS HALF — do not fold it into a competency change.
+    //
+    // It currently requires one question in each of demo/default/speechProcessing.
+    // A3 makes the speech-processing group SYSTEM-SUPPLIED (the ATS attaches its
+    // own hardcoded speech questions), at which point demanding one here becomes
+    // wrong. ZEN-322 deliberately left it alone: if both tickets edited this
+    // predicate, whichever landed second would silently undo the first.
     const arr = value as QuestionItem[];
     if (arr.length === 0) return false;
     const groups = new Set(arr.map((q) => q.group));

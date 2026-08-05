@@ -204,6 +204,23 @@ export interface DraftState {
   completionPercentage: number;
   isComplete: boolean;
   totalLlmCostCents: number;
+  /**
+   * ZEN-322 AC5 — was this draft created FROM a position (the canon path), or
+   * bare?
+   *
+   * Recorded at creation rather than inferred later from field contents,
+   * because the two are not the same question and the inference is wrong in
+   * exactly the case that matters: a seeded draft whose competencies are empty
+   * looks identical to a bare one once you are only reading `extractedFields`.
+   * Those two must behave differently — the first refuses to generate, the
+   * second generates with a warning — so the fact has to be remembered, not
+   * reconstructed.
+   *
+   * Optional so drafts persisted before this field existed still load; absent
+   * is read as "not seeded", which is the safe direction (it warns rather than
+   * refusing, so an old draft never becomes unusable).
+   */
+  seeded?: boolean;
   lastManualEdit?: ManualEdit;
   // How the recruiter wants to build the scorecard. "quick" = generate the
   // full draft and let them tweak; "guided" = the agent walks them through

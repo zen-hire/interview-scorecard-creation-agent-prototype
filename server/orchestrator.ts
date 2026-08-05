@@ -416,6 +416,26 @@ export async function runChatTurn(
   const isAddQuestionFinalizeTrigger =
     chatResult.meta.nextField === "addQuestion.finalize";
   if (isInitialGenerationTrigger || isAddQuestionFinalizeTrigger) {
+    // ZEN-322 AC5 — the competency gate, checked before a single token is spent.
+    const gate = checkCompetencyGate(draftAfterAssistant);
+    if (gate.refuse) {
+      emit({
+        type: "error",
+        message:
+          "I can't draft this scorecard yet — it arrived without any competencies. " +
+          "Competencies come from the position, so please add them there and start the scorecard again.",
+        // Not an LLM failure, and the SSE contract has no non-agent bucket — so
+        // it follows the same convention the missing-draft case above already
+        // uses: the generic code, attributed to the surface it happened on.
+        // Growing `LlmErrorCode` for this would change a pinned cross-repo
+        // contract to describe something that is not an LLM error at all.
+        code: "unknown",
+        retryable: false,
+        agent: "panel",
+      });
+      emit({ type: "done" });
+      return;
+    }
     emit({ type: "panel-generating", payload: { status: "drafting" } });
     let genResult: Awaited<ReturnType<typeof runPanelExtractor>> | null = null;
     try {
@@ -498,6 +518,48 @@ export async function runChatTurn(
   }
 
   emit({ type: "done" });
+}
+
+/**
+ * ZEN-322 AC5 — decide whether scorecard generation may proceed.
+ *
+ * The prototype used to invent competencies from the role name and interview
+ * type. It must not: competencies are the position's, and a scorecard that
+ * measures a set nobody chose is worse than no scorecard, because it looks
+ * finished. So when they are missing, the two ways a draft can be born get
+ * genuinely different answers:
+ *
+ *   - SEEDED but with no competencies → REFUSE. The recruiter came from a
+ *     position, so competencies were supposed to arrive and did not. Falling
+ *     back to role-name invention here would paper over a real upstream
+ *     breakage with plausible-looking output — the failure mode that is hardest
+ *     to ever notice. In the real flow a recruiter always arrives from a
+ *     position, so this should never fire in practice; if it does, something
+ *     upstream is broken and saying so is the whole point.
+ *
+ *   - NOT SEEDED at all → allow, but WARN. There is no position to inherit
+ *     from, so refusing would break this repo's own smoke and canned-scenario
+ *     tests and the standalone client for no safety gain. The warning is what
+ *     keeps it from being silent.
+ */
+function checkCompetencyGate(draft: DraftState): { refuse: boolean } {
+  const competencies = draft.extractedFields.competencies;
+  const hasCompetencies =
+    Array.isArray(competencies) &&
+    competencies.some((c) => typeof c?.name === "string" && c.name.trim().length > 0);
+  if (hasCompetencies) return { refuse: false };
+
+  const seeded = draft.seeded === true;
+  console.warn(
+    `[orchestrator] generation attempted with no competencies (seeded=${seeded})` +
+      (seeded ? " — refusing" : " — allowing, unseeded draft"),
+  );
+  void logEvent(draft.draftId, "competencies.missing", {
+    draftId: draft.draftId,
+    seeded,
+    refused: seeded,
+  });
+  return { refuse: seeded };
 }
 
 // Heuristic: has Agent 3 already produced a full scorecard? Used to avoid

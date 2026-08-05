@@ -20,6 +20,9 @@ import {
   CompetencyClassification,
   CompetencyItem,
   CompetencySource,
+  PartialScorecard,
+  QuestionItem,
+  QuestionRubric,
 } from "../types.js";
 
 const CATEGORY_SET: ReadonlySet<string> = new Set(COMPETENCY_CATEGORIES);
@@ -164,4 +167,130 @@ export function normalizeCompetencies(raw: unknown): CompetencyItem[] {
     if (c) out.push(c);
   }
   return out;
+}
+
+/** Case- and whitespace-insensitive key, so casing drift is repaired not punished. */
+function nameKey(name: string): string {
+  return name.trim().toLowerCase();
+}
+
+// ---------------------------------------------------------------------------
+// ZEN-322 AC4 — the inherited-set guard
+// ---------------------------------------------------------------------------
+
+/** One competency name the AI invented, reported so the caller can log it. */
+export interface InventedCompetency {
+  /** The name the model emitted that is not in the inherited set. */
+  name: string;
+  /** Index of the question it appeared on, for the log line. */
+  questionIndex: number;
+}
+
+export interface ConstrainResult {
+  fields: PartialScorecard;
+  invented: InventedCompetency[];
+  /** True when anything was actually rewritten — lets callers skip a no-op write. */
+  changed: boolean;
+}
+
+/**
+ * Force every question's `competenciesMeasured` to be a subset of the
+ * scorecard's own competencies, and keep `rubrics` aligned to it.
+ *
+ * WHY THIS IS CODE AND NOT A PROMPT LINE. The prompt has always said "never
+ * invent", and the prompt has always been the thing that drifts — a reworded
+ * section, a longer conversation, a model swap, and the instruction quietly
+ * stops binding. With competencies now INHERITED from the position rather than
+ * authored here, an invented name is no longer a cosmetic wobble: it maps a
+ * question to a competency the position does not have, so the scoring side has
+ * nothing to grade it against. That has to fail closed, deterministically, in a
+ * place the model cannot argue with.
+ *
+ * WHAT IT DOES, and the one thing it deliberately does NOT do:
+ *
+ *   - A measured name matching a real competency only by CASE or padding is
+ *     REPAIRED, not stripped. "react" becomes "React". Stripping it would be a
+ *     false positive destroying real data over a formatting wobble, and casing
+ *     drift is by far the most common way a model "misses".
+ *   - A name with no match at any casing is STRIPPED, and its rubric entry goes
+ *     with it, so the two arrays stay index-aligned. The position repo's
+ *     `syncRubrics` relies on exactly one rubric per measured competency;
+ *     leaving an orphan rubric behind would corrupt the panel it feeds.
+ *   - `rubrics` is rebuilt ONLY when the model actually emitted one. If a
+ *     question has no `rubrics` array, none is synthesised — inventing empty
+ *     rubrics where the model deliberately emitted none would be this function
+ *     making up content, which is the very thing it exists to prevent.
+ *
+ * Pure and non-mutating: callers get a new object and decide what to log.
+ */
+export function constrainToInheritedSet(fields: PartialScorecard): ConstrainResult {
+  const questions = fields.questions;
+  if (!Array.isArray(questions) || questions.length === 0) {
+    return { fields, invented: [], changed: false };
+  }
+
+  // The inherited set IS the scorecard's competencies array: nothing else
+  // authors it any more, so "in the competencies array" and "inherited" have
+  // become the same statement.
+  const canonicalByKey = new Map<string, string>();
+  for (const c of fields.competencies ?? []) {
+    if (c && typeof c.name === "string" && c.name.trim().length > 0) {
+      canonicalByKey.set(nameKey(c.name), c.name.trim());
+    }
+  }
+
+  const invented: InventedCompetency[] = [];
+  let changed = false;
+
+  const nextQuestions = questions.map((q, questionIndex) => {
+    if (!q || !Array.isArray(q.competenciesMeasured)) return q;
+
+    const kept: string[] = [];
+    for (const raw of q.competenciesMeasured) {
+      if (typeof raw !== "string" || raw.trim().length === 0) {
+        changed = true;
+        continue;
+      }
+      const canonical = canonicalByKey.get(nameKey(raw));
+      if (canonical === undefined) {
+        invented.push({ name: raw, questionIndex });
+        changed = true;
+        continue;
+      }
+      // Drop a duplicate rather than emitting the same competency twice, which
+      // would double-weight it and break one-rubric-per-name.
+      if (kept.includes(canonical)) {
+        changed = true;
+        continue;
+      }
+      if (canonical !== raw) changed = true;
+      kept.push(canonical);
+    }
+
+    const next: QuestionItem = { ...q, competenciesMeasured: kept };
+
+    if (Array.isArray(q.rubrics)) {
+      const byName = new Map<string, QuestionRubric>();
+      for (const r of q.rubrics) {
+        if (r && typeof r.competencyName === "string") {
+          byName.set(nameKey(r.competencyName), r);
+        }
+      }
+      const rubrics: QuestionRubric[] = kept.map((name) => {
+        const existing = byName.get(nameKey(name));
+        return {
+          competencyName: name,
+          context:
+            existing && typeof existing.context === "string" ? existing.context : null,
+        };
+      });
+      if (rubrics.length !== q.rubrics.length) changed = true;
+      next.rubrics = rubrics;
+    }
+
+    return next;
+  });
+
+  if (!changed) return { fields, invented, changed: false };
+  return { fields: { ...fields, questions: nextQuestions }, invented, changed: true };
 }

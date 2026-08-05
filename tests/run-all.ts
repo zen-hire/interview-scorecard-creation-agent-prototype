@@ -11,6 +11,8 @@ const cmds: { name: string; args: string[] }[] = [
   // ZEN-317 — both stubbed, no network, no spend.
   { name: "llm resilience: errors / fallback / cost cap", args: ["tests/llm-resilience.test.ts"] },
   { name: "failure paths: chat SSE + health probe", args: ["tests/failure-paths.test.ts"] },
+  // ZEN-322 / ZEN-327 — stubbed gateway, no network, no spend.
+  { name: "competency inheritance: seam, guard, no-seed path", args: ["tests/competency-inheritance.test.ts"] },
   // ---- everything below here spends real money ----
   { name: "canned scenarios (LLM)", args: ["tests/canned-scenarios.test.ts"] },
 ];

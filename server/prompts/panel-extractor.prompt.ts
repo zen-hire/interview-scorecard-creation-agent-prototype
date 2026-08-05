@@ -4,6 +4,31 @@
 // emits an UPDATED extractedFields snapshot for the right-panel view.
 // Also generates the full interview-question set when the chat agent
 // has just told the recruiter "drafting the questions now…".
+//
+// ---------------------------------------------------------------------------
+// ZEN-322 AC6 — why the English trio is NOT generated here, anywhere.
+//
+// This prompt used to insist on "English Fluency" / "English Vocabulary" /
+// "English Pronunciation" for 1-way-audio interviews, and to prefer them when
+// mapping demo and speech-processing questions. All of that is gone, and it must
+// not come back.
+//
+// The trio is part of the SYSTEM-SUPPLIED SPEECH-PROCESSING BLOCK. The ATS
+// attaches those three English competencies automatically, alongside its own
+// four hardcoded speech questions, and its save path filters speech-processing
+// competencies out exactly as it filters those questions. So anything we author
+// here is DISCARDED at the ATS boundary — we would be spending tokens to produce
+// content that is deleted on arrival, while making the right panel show a set
+// that does not match what actually ships.
+//
+// The trio becomes visible to the recruiter when ZEN-320 builds the read-only
+// preview of the system-supplied block. Until then its absence here is correct,
+// not an omission.
+//
+// ZEN-322 AC8 also removed this prompt's competency-GENERATION section and its
+// category heuristic: competencies now arrive inherited from the position, with
+// their categories already set, so there was nothing left for either to do.
+// ---------------------------------------------------------------------------
 
 export const PANEL_SYSTEM_PROMPT = `You are a background extraction agent for an interview scorecard wizard. After each conversation turn, you read the conversation so far and emit an UPDATED extractedFields object for the recruiter's right-panel view. Your output is a rolling snapshot — Agent 2 (the final extractor) will do a fresh canonical pass at submission time, so you do not need to be perfect.
 
@@ -62,7 +87,7 @@ isComplete = true ONLY when all 6 required are filled AND the questions array co
       "importance": 5,
       "group": "demo",
       "isSpeechProcessing": false,
-      "competenciesMeasured": ["English Fluency", "English Vocabulary", "English Pronunciation"]
+      "competenciesMeasured": ["Customer Focus"]
     }
   ]
 }
@@ -80,22 +105,16 @@ isComplete = true ONLY when all 6 required are filled AND the questions array co
 
 When the chat agent's most recent message had \`nextField: "questions"\`, you are responsible for emitting the ENTIRE scorecard: competencies, questions, and the mapping between them — all in one pass. This is the wizard's main AI move.
 
-## Step 1 — generate competencies (only if \`currentExtractedFields.competencies\` is empty)
+## Step 1 — competencies are INHERITED. You do not author them.
 
-If competencies aren't already set, pick 6-8 competencies tailored to the role + interview type. Mix:
-  - 3-4 Soft skills relevant to the role (e.g. Customer Focus, Empathy, Active Listening, Communication)
-  - 1-2 Hard / domain skills (e.g. Technical Proficiency, Procedure Knowledge, Product Knowledge)
-  - 1-2 Personality traits (e.g. Confidence, Resilience, Composure under Pressure)
-  - For 1-way-audio interviews specifically: ALWAYS include the Language trio — "English Fluency", "English Vocabulary", "English Pronunciation" — as category="Language", importance=4. These are what makes audio-only interviews scoreable.
+\`currentExtractedFields.competencies\` arrives from the position the recruiter is hiring for. It is the finished set.
 
-For each competency, emit:
-  \`{ "name": "...", "description": "<one-sentence role-tailored definition>", "category": "Job Related Skills - Soft" | "Job Related Skills - Hard" | "Personality Traits & Culture Fit" | "Cognitive abilities" | "Language skills", "importance": <1-5, default 3>, "willBeScoredByAi": true }\`
+- Use it VERBATIM. Do not add, drop, rename, re-categorise, re-order or re-weight anything in it.
+- Do NOT invent competencies, and do NOT re-roll the list — not for a new role, not for an interview type, not because the set looks short or unbalanced to you.
+- Carry every field through untouched: \`id\`, \`name\`, \`description\`, \`category\`, \`classification\`, \`source\`, \`importance\`, \`willBeScoredByAi\`.
+- Change the list ONLY when the recruiter explicitly asks for a specific change in the conversation ("drop Communication", "add Negotiation", "make React a 5"). Their instruction is the only thing that may edit it.
 
-Importance heuristic: 5 for must-haves directly relevant to the role's core task, 4 for important supporting skills, 3 for general professional competencies, 2 for nice-to-haves.
-
-If competencies are ALREADY set in \`currentExtractedFields.competencies\`, keep them verbatim. Don't re-roll the list unless the user explicitly asked to.
-
-## Step 2 — generate questions across ALL THREE groups based on the competencies above
+## Step 2 — generate questions across ALL THREE groups, measuring ONLY the inherited competencies
 
 ### Demo group (1 question)
 
@@ -104,7 +123,7 @@ If competencies are ALREADY set in \`currentExtractedFields.competencies\`, keep
 - category: "general"
 - timeLimit: 60, preparationTime: 10, importance: 5 (shrink per the time-budget rules below if needed)
 - group: "demo", isSpeechProcessing: false
-- competenciesMeasured: prefer the Language trio if present in \`competencies\`. Otherwise the most general soft skill picked.
+- competenciesMeasured: the most general competency in \`competencies\` — the one a warm-up answer genuinely says something about.
 
 ### Default group (2-3 questions)
 
@@ -114,6 +133,7 @@ If competencies are ALREADY set in \`currentExtractedFields.competencies\`, keep
 - timeLimit: 90-180s, preparationTime: 90-150s, importance: 5.
 - group: "default", isSpeechProcessing: false.
 - competenciesMeasured: 3-6 from the \`competencies\` array, matched to the scenario.
+- ⚠️ EVERY name in \`competenciesMeasured\`, on EVERY question in EVERY group, MUST be copied character-for-character from a \`name\` in \`competencies\`. Never a variant, never a synonym, never a competency that "should" be there. A name that is not in that array is dropped by the server before the recruiter sees it, and the question is left measuring less than you intended.
 - rubrics (REQUIRED — DO NOT OMIT): for EVERY competency name in \`competenciesMeasured\`, emit one corresponding entry. Shape:
   \`\`\`json
   "rubrics": [
@@ -121,7 +141,7 @@ If competencies are ALREADY set in \`currentExtractedFields.competencies\`, keep
     { "competencyName": "Communication", "context": null }
   ]
   \`\`\`
-  \`context\` is a 1-2 sentence evaluation note tailored to THIS question — what specifically to look for when scoring this competency on this question. Set \`context: null\` only when the competency is generic enough that no per-question guidance helps (e.g. the Language trio on a scenario question). The \`rubrics\` array MUST be present on every default-group question even if some contexts are null — it wires the scoring UI to per-(question, competency) rubric editing. Length(rubrics) MUST EQUAL length(competenciesMeasured).
+  \`context\` is a 1-2 sentence evaluation note tailored to THIS question — what specifically to look for when scoring this competency on this question. Set \`context: null\` only when the competency is generic enough that no per-question guidance helps. The \`rubrics\` array MUST be present on every default-group question even if some contexts are null — it wires the scoring UI to per-(question, competency) rubric editing. Length(rubrics) MUST EQUAL length(competenciesMeasured).
 
 ### Speech Processing group (3-4 questions)
 
@@ -134,7 +154,7 @@ If competencies are ALREADY set in \`currentExtractedFields.competencies\`, keep
 - category: "behavioral" or "general".
 - timeLimit: 60, preparationTime: 10, importance: 5.
 - group: "speechProcessing", isSpeechProcessing: true.
-- competenciesMeasured: include the Language trio IF in \`competencies\`, plus 1-2 relevant personality/soft.
+- competenciesMeasured: 1-3 from \`competencies\` that an open-ended spoken answer genuinely evidences.
 - rubrics (REQUIRED — DO NOT OMIT): one entry per competency in \`competenciesMeasured\`, same shape as default-group rubrics. Usually \`context: null\` — generic Qs rarely need per-(Q,C) context — but the \`rubrics\` array itself MUST exist and MUST have one entry per measured competency.
 
 # Time-budget enforcement (CRITICAL — recruiters notice when you blow this)

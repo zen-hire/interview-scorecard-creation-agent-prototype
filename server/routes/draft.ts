@@ -47,6 +47,29 @@ draftRouter.post("/", (req, res) => {
     userId: draft.userId,
     seeded: Boolean(seed),
   });
+
+  // ZEN-322 — record what was actually inherited from the position. This is the
+  // one moment the inheritance is observable; after this the competencies are
+  // just "the scorecard's competencies" and there is no way to tell from the
+  // draft alone how many arrived versus how many a recruiter added later.
+  const inherited = draft.extractedFields.competencies ?? [];
+  if (inherited.length > 0) {
+    void logEvent(draft.draftId, "competencies.inherited", {
+      draftId: draft.draftId,
+      count: inherited.length,
+      // Provenance of the SET (it came in on the seam)…
+      source: seed ? "seed" : "unseeded",
+      // …and the per-competency breakdown, which is what tells you whether the
+      // position matched catalog rows or minted new ones. A `create`-heavy set
+      // is the population most likely to be missing descriptions (ZEN-327 AC5).
+      sources: {
+        match: inherited.filter((c) => c.source === "match").length,
+        create: inherited.filter((c) => c.source === "create").length,
+        unknown: inherited.filter((c) => c.source === undefined).length,
+      },
+      withDescription: inherited.filter((c) => c.description !== undefined).length,
+    });
+  }
   const seeded = draft.chatHistory[0];
   if (seeded) {
     void logEvent(draft.draftId, "agent1-response", {
