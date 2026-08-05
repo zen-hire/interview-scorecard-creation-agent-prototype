@@ -221,6 +221,36 @@ export interface DraftState {
    * refusing, so an old draft never becomes unusable).
    */
   seeded?: boolean;
+  /**
+   * ZEN-322 AC1/AC5 — the competency names this scorecard is ALLOWED to carry,
+   * as lowercased name-keys. The anchor the inherited-set guard validates against.
+   *
+   * WHY IT IS STORED SEPARATELY FROM `extractedFields.competencies`. The first
+   * version of the guard derived "the inherited set" from the competencies array
+   * it was in the middle of writing, on the premise that nothing else authored
+   * that array. The premise was false: the model authors it too. So when it
+   * invented four competencies AND the question mappings to match, the two
+   * agreed with each other and the guard passed them — it was checking internal
+   * consistency, not inheritance. Found in live dev validation, after 125 unit
+   * tests had passed.
+   *
+   * An anchor is only meaningful if the model cannot write it, so this lives on
+   * the draft, is set once at seed time, and is never fed to an LLM.
+   *
+   * The three states are all distinct and all load-bearing:
+   *   - `undefined` → unseeded draft. No position, so no inheritance to enforce;
+   *     the guard does not constrain membership (product owner's decision that
+   *     the bare path may still generate).
+   *   - `[]` (empty) → SEEDED but nothing was inherited. The model may not author
+   *     competencies at all, which is what makes the refusal sticky on every
+   *     turn instead of only the first.
+   *   - non-empty → seeded normally. Membership is frozen to these names.
+   *
+   * Recruiter manual adds via `patchField` EXTEND it — see that method. The set
+   * means "names legitimately on this scorecard", and a human adding one is
+   * legitimate; a model adding one is not.
+   */
+  inheritedCompetencyKeys?: string[];
   lastManualEdit?: ManualEdit;
   // How the recruiter wants to build the scorecard. "quick" = generate the
   // full draft and let them tweak; "guided" = the agent walks them through

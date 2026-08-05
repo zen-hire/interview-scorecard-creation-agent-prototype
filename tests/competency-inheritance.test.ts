@@ -43,7 +43,7 @@ import {
   reconcileCompetencies,
 } from "../server/lib/competency.js";
 import { PANEL_SYSTEM_PROMPT } from "../server/prompts/panel-extractor.prompt.js";
-import { CompetencyItem, PartialScorecard } from "../server/types.js";
+import { CompetencyItem, PartialScorecard, QuestionItem } from "../server/types.js";
 
 // The cost cap must not interfere — these tests are about inheritance, not budget.
 delete process.env.DRAFT_COST_CAP_CENTS;
@@ -179,7 +179,7 @@ const PANEL_NOOP = JSON.stringify({
  * seeds, so the inherited-set guard has nothing to strip — otherwise a passing
  * assertion could be masking the guard quietly deleting the fixture.
  */
-function questionsPayload(measured: string[]) {
+function questionsPayload(measured: string[]): QuestionItem[] {
   const rubrics = measured.map((n) => ({ competencyName: n, context: `context for ${n}` }));
   return [
     {
@@ -606,6 +606,65 @@ section("AC5 — seeded-but-empty refuses; bare-unseeded generates with a warnin
 }
 
 {
+  // REGRESSION, end-to-end: the refusal must be STICKY. In the live repro it
+  // fired on turn 2 and was bypassed on turn 3, when the model authored a
+  // competency set and the gate then read that set as proof of inheritance.
+  const draft = draftStore.create("chat", {
+    extractedFields: { name: "Test — AI Interview", role: "Test Role" },
+  });
+
+  const stub: LlmCreateFn = async (body) => {
+    const model = String(body.model);
+    if (body.stream === true) return streamOf(model, CHAT_TRIGGERS_GENERATION);
+    // The model does exactly what it did live: invents a full scorecard.
+    return completion(
+      model,
+      JSON.stringify({
+        extractedFields: {
+          competencies: [
+            { id: "md_comm_001", name: "Communication", source: "default", importance: 5, willBeScoredByAi: true },
+            { id: "md_prob_001", name: "Problem Solving", source: "default", importance: 5, willBeScoredByAi: true },
+          ],
+          questions: questionsPayload(["Communication", "Problem Solving"]),
+        },
+        completionPercentage: 100,
+        isComplete: true,
+        changedFields: ["competencies", "questions"],
+      }),
+    );
+  };
+
+  setLlmTransport(stub);
+  const turns: SseEvent[][] = [];
+  for (const msg of ["let's start", "yes go ahead", "yes go ahead"]) {
+    const evts: SseEvent[] = [];
+    await runChatTurn(draft.draftId, msg, (e) => evts.push(e));
+    turns.push(evts);
+  }
+  resetLlmTransport();
+
+  const refusedOn = turns.map((evts) => evts.some((e) => e.type === "error"));
+  check(
+    "the refusal fires on EVERY turn, not just the first",
+    refusedOn.every(Boolean),
+    `refused per turn: ${JSON.stringify(refusedOn)}`,
+  );
+
+  const final = draftStore.get(draft.draftId);
+  eq("no invented competency ever lands", final?.extractedFields.competencies?.length ?? 0, 0);
+  eq("the draft never reaches completion", final?.isComplete, false);
+  check(
+    "no questions measuring invented competencies survive",
+    (final?.extractedFields.questions ?? []).every((q) => q.competenciesMeasured.length === 0),
+  );
+  check(
+    "the anchor was never widened by the model",
+    (final?.inheritedCompetencyKeys ?? []).length === 0,
+    JSON.stringify(final?.inheritedCompetencyKeys),
+  );
+}
+
+{
   // A bare draft — this repo's own smoke tests and the standalone client. It
   // must STILL generate, but say so.
   const draft = draftStore.create();
@@ -659,6 +718,220 @@ section("AC5 — seeded-but-empty refuses; bare-unseeded generates with a warnin
   check("competencies.missing was logged as a warning", missing.length > 0);
   eq("the log records that the draft was NOT seeded", missing.at(-1)?.seeded, false);
   eq("the log records that generation was NOT refused", missing.at(-1)?.refused, false);
+}
+
+// ===========================================================================
+// 4b. REGRESSION — the anchor. A guard that reads the array the model wrote
+//     is checking the model against itself.
+// ===========================================================================
+//
+// Found in live dev validation against :3002, AFTER 125 assertions passed.
+// A seeded draft with no competencies refused on turn 2 exactly as specified,
+// then on turn 3 the model authored four competencies wholesale — with
+// fabricated ids ("md_comm_001") and a `source` value outside the union
+// ("default") — mapped its questions onto them, and reached isComplete: true.
+// Every internal cross-check agreed, because the model had written both sides.
+
+section("REGRESSION — competency SET membership is anchored, not self-validated");
+
+{
+  // The exact repro: seeded, nothing inherited, model returns a populated set.
+  const draft = draftStore.create("chat", {
+    extractedFields: { name: "Test — AI Interview", role: "Test Role" },
+  });
+  eq("precondition — seeded", draft.seeded, true);
+  eq("precondition — the anchor is EMPTY, not absent", draft.inheritedCompetencyKeys?.length, 0);
+
+  const updated = draftStore.setExtractedFields(draft.draftId, {
+    ...draft.extractedFields,
+    competencies: [
+      {
+        id: "md_comm_001",
+        name: "Communication",
+        category: "Job Related Skills - Soft",
+        classification: "soft",
+        source: "match",
+        importance: 5,
+        willBeScoredByAi: true,
+      },
+      { id: "md_prob_001", name: "Problem Solving", importance: 5, willBeScoredByAi: true },
+      { id: "md_adapt_001", name: "Adaptability", importance: 4, willBeScoredByAi: true },
+      { id: "md_collab_001", name: "Collaboration", importance: 4, willBeScoredByAi: true },
+    ],
+    questions: questionsPayload(["Communication", "Problem Solving"]),
+  });
+
+  eq(
+    "the wholesale-invented competency set is rejected",
+    updated?.extractedFields.competencies?.length,
+    0,
+  );
+  check(
+    "the fabricated catalog ids never reach the draft",
+    !JSON.stringify(updated?.extractedFields.competencies ?? []).includes("md_comm_001"),
+  );
+  check(
+    "and the mappings that agreed with them are stripped too",
+    (updated?.extractedFields.questions ?? []).every(
+      (q) => q.competenciesMeasured.length === 0,
+    ),
+    JSON.stringify((updated?.extractedFields.questions ?? []).map((q) => q.competenciesMeasured)),
+  );
+  eq("so the draft can NOT reach completion", updated?.isComplete, false);
+
+  await sleep(150);
+  const events = readEvents(draft.draftId);
+  const rejected = events.filter(
+    (e) => e.type === "competency.invented" && e.field === "competencies",
+  );
+  eq("every rejected competency is logged", rejected.length, 4);
+  check(
+    "the log names them all",
+    // Compared as a SET: logEvent is fire-and-forget appendFile, so the order
+    // lines land in is not something the code promises.
+    rejected
+      .map((e) => String(e.name))
+      .sort()
+      .join(",") === "Adaptability,Collaboration,Communication,Problem Solving",
+    rejected.map((e) => e.name).join(","),
+  );
+}
+
+{
+  // The sibling case: seeded WITH competencies, model adds a fifth.
+  const draft = draftStore.create("chat", {
+    extractedFields: { competencies: SEEDED_COMPETENCIES },
+  });
+  eq("precondition — the anchor holds the three inherited names", draft.inheritedCompetencyKeys?.length, 3);
+
+  const updated = draftStore.setExtractedFields(draft.draftId, {
+    ...draft.extractedFields,
+    competencies: [
+      ...SEEDED_COMPETENCIES,
+      { name: "Stakeholder Management", importance: 4, willBeScoredByAi: true },
+    ],
+    questions: questionsPayload(["React"]),
+  });
+
+  const got = updated?.extractedFields.competencies ?? [];
+  eq("the added fifth competency is stripped", got.length, 3);
+  eq(
+    "the inherited three survive verbatim, in order",
+    got.map((c) => c.name).join(","),
+    "React,Communication,Design Systems Ownership",
+  );
+  eq("their ids survive", got[0]?.id, "md_a1b2c3");
+  eq("their importance survives", got[0]?.importance, 5);
+
+  await sleep(150);
+  const rejected = readEvents(draft.draftId).filter(
+    (e) => e.type === "competency.invented" && e.field === "competencies",
+  );
+  eq("exactly the one addition is logged", rejected.length, 1);
+  eq("the log names the added one", rejected[0]?.name, "Stakeholder Management");
+}
+
+{
+  // Casing drift on an inherited name must NOT read as an invention.
+  const draft = draftStore.create("chat", {
+    extractedFields: { competencies: SEEDED_COMPETENCIES },
+  });
+  const updated = draftStore.setExtractedFields(draft.draftId, {
+    ...draft.extractedFields,
+    competencies: [{ ...SEEDED_COMPETENCIES[0]!, name: "  react " }],
+  });
+  eq("a re-cased inherited competency is kept, not rejected", updated?.extractedFields.competencies?.length, 1);
+}
+
+{
+  // The unseeded path is untouched — product owner's decision.
+  const draft = draftStore.create();
+  eq("precondition — an unseeded draft has NO anchor", draft.inheritedCompetencyKeys, undefined);
+  const updated = draftStore.setExtractedFields(draft.draftId, {
+    competencies: [{ name: "Anything At All", importance: 3, willBeScoredByAi: true }],
+  });
+  eq(
+    "an unseeded draft may still author competencies",
+    updated?.extractedFields.competencies?.length,
+    1,
+  );
+}
+
+section("REGRESSION — the recruiter's manual add is not treated as an invention");
+
+{
+  const draft = draftStore.create("chat", {
+    extractedFields: { competencies: SEEDED_COMPETENCIES },
+  });
+
+  // The panel add goes through patchField, NOT setExtractedFields.
+  const added = [
+    ...SEEDED_COMPETENCIES,
+    { name: "Negotiation", importance: 4, willBeScoredByAi: true },
+  ];
+  const patched = draftStore.patchField(draft.draftId, "competencies", added);
+  eq("a manual add is applied, not rejected", patched?.extractedFields.competencies?.length, 4);
+  check(
+    "and the anchor LEARNS it",
+    (patched?.inheritedCompetencyKeys ?? []).includes("negotiation"),
+    JSON.stringify(patched?.inheritedCompetencyKeys),
+  );
+
+  // …so the next model write does not delete the recruiter's own work.
+  const after = draftStore.setExtractedFields(draft.draftId, {
+    ...patched!.extractedFields,
+    questions: questionsPayload(["Negotiation"]),
+  });
+  eq(
+    "the manually added competency survives the next model write",
+    after?.extractedFields.competencies?.length,
+    4,
+  );
+  check(
+    "and questions may measure it",
+    (after?.extractedFields.questions ?? []).every(
+      (q) => q.competenciesMeasured.join(",") === "Negotiation",
+    ),
+  );
+}
+
+section("REGRESSION — an out-of-union `source` never reaches the draft");
+
+{
+  const reconciled =
+    reconcileCompetencies(SEEDED_COMPETENCIES, [
+      {
+        name: "React",
+        source: "default" as never,
+        category: "Made Up Category" as never,
+        importance: 5,
+        willBeScoredByAi: true,
+      },
+    ]) ?? [];
+  eq(
+    "an invented source is replaced by the inherited one, not kept",
+    reconciled[0]?.source,
+    "match",
+  );
+  eq("an invented category falls back to the inherited one", reconciled[0]?.category, "Job Related Skills - Hard");
+
+  // …and with nothing inherited to fall back to, it is dropped rather than kept.
+  const orphan =
+    reconcileCompetencies(undefined, [
+      {
+        name: "Brand New",
+        source: "default" as never,
+        category: "Nonsense" as never,
+        importance: 3,
+        willBeScoredByAi: true,
+      },
+    ]) ?? [];
+  eq("an unresolvable source is dropped to absent", orphan[0]?.source, undefined);
+  eq("an unresolvable category is dropped to absent", orphan[0]?.category, undefined);
+  eq("and no classification is claimed for it", orphan[0]?.classification, undefined);
+  eq("normalizeCompetency also refuses an out-of-union source", normalizeCompetencies([
+    { name: "X", source: "default", importance: 3, willBeScoredByAi: true },
+  ])[0]?.source, undefined);
 }
 
 // ===========================================================================

@@ -543,13 +543,23 @@ export async function runChatTurn(
  *     keeps it from being silent.
  */
 function checkCompetencyGate(draft: DraftState): { refuse: boolean } {
-  const competencies = draft.extractedFields.competencies;
-  const hasCompetencies =
-    Array.isArray(competencies) &&
-    competencies.some((c) => typeof c?.name === "string" && c.name.trim().length > 0);
-  if (hasCompetencies) return { refuse: false };
-
   const seeded = draft.seeded === true;
+  const anchor = draft.inheritedCompetencyKeys;
+
+  // On a seeded draft the ANCHOR decides, not `extractedFields.competencies`.
+  // Reading the live array here is what let the refusal be bypassed: it fired on
+  // turn 2, the model authored four competencies on turn 3, and by turn 4 the
+  // array was non-empty so the gate cheerfully stood down — using the model's
+  // own invention as proof that inheritance had happened.
+  const hasInherited =
+    seeded && anchor !== undefined
+      ? anchor.length > 0
+      : Array.isArray(draft.extractedFields.competencies) &&
+        draft.extractedFields.competencies.some(
+          (c) => typeof c?.name === "string" && c.name.trim().length > 0,
+        );
+  if (hasInherited) return { refuse: false };
+
   console.warn(
     `[orchestrator] generation attempted with no competencies (seeded=${seeded})` +
       (seeded ? " — refusing" : " — allowing, unseeded draft"),

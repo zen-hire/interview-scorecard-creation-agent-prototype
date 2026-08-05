@@ -6,7 +6,12 @@ import { randomUUID } from "node:crypto";
 import { DraftState, PartialPosition } from "./types.js";
 import { computeCompletion } from "./lib/completion.js";
 import { loadCompanyContext } from "./lib/company-context.js";
-import { constrainToInheritedSet, normalizeCompetencies } from "./lib/competency.js";
+import {
+  competencyKeysOf,
+  constrainCompetencySet,
+  constrainToInheritedSet,
+  normalizeCompetencies,
+} from "./lib/competency.js";
 import { logEvent } from "./lib/session-log.js";
 
 class DraftStore {
@@ -119,6 +124,11 @@ class DraftStore {
       totalLlmCostCents: 0,
       // ZEN-322 AC5 — remember HOW this draft was born. See DraftState.seeded.
       seeded: Boolean(seed),
+      // ZEN-322 AC1 — freeze the inherited set NOW, while it is still exactly
+      // what the position sent. `undefined` on an unseeded draft (nothing to
+      // inherit); `[]` on a seeded draft that arrived empty, which is what makes
+      // the refusal stick on every later turn. See DraftState.inheritedCompetencyKeys.
+      ...(seed ? { inheritedCompetencyKeys: competencyKeysOf(extractedFields.competencies) } : {}),
       flowMode: seed?.flowMode ?? "quick",
       createdAt: now,
       updatedAt: now,
@@ -157,11 +167,38 @@ class DraftStore {
    *
    * The chip fast-path never touches competencies or questions, so the guard is
    * a cheap no-op there rather than a special case.
+   *
+   * TWO guards run here, in this order, and the order is the whole fix:
+   *   1. the competency SET is held to the draft's inherited anchor;
+   *   2. every question's mappings are held to the resulting set.
+   * Running only (2) — which is what shipped first — proves nothing, because the
+   * model authors both sides and they agree with each other.
    */
   setExtractedFields(id: string, fields: PartialPosition): DraftState | undefined {
     const draft = this.store.get(id);
     if (!draft) return undefined;
 
+    // 1. The SET. Anchored to something no model can write.
+    if (fields.competencies !== undefined) {
+      const set = constrainCompetencySet(
+        fields.competencies,
+        draft.inheritedCompetencyKeys,
+      );
+      for (const bad of set.rejected) {
+        console.error(
+          `[draft-store] competency "${bad.name}" is not in this scorecard's inherited set — rejected`,
+        );
+        void logEvent(id, "competency.invented", {
+          draftId: id,
+          name: bad.name,
+          field: "competencies",
+          index: bad.index,
+        });
+      }
+      if (set.changed) fields = { ...fields, competencies: set.competencies };
+    }
+
+    // 2. The MAPPINGS, against the set that just survived step 1.
     const guarded = constrainToInheritedSet(fields);
     for (const bad of guarded.invented) {
       console.error(
@@ -170,6 +207,7 @@ class DraftStore {
       void logEvent(id, "competency.invented", {
         draftId: id,
         name: bad.name,
+        field: "competenciesMeasured",
         questionIndex: bad.questionIndex,
       });
     }
@@ -184,8 +222,29 @@ class DraftStore {
     return draft;
   }
 
-  // Apply manual edit from right-panel pill. Top-level replacement, not deep merge.
-  // SPEC.md §12.
+  /**
+   * Apply manual edit from right-panel pill. Top-level replacement, not deep
+   * merge. SPEC.md §12.
+   *
+   * ZEN-322 — this path is DELIBERATELY NOT subject to the inherited-set guard.
+   * The guard exists to stop the MODEL inventing competencies; a recruiter
+   * adding one by hand is a decision, not a hallucination, and the panel already
+   * constrains those adds to the canonical vocabulary on the position side
+   * (BKL-013). Routing manual edits through the same rejection would silently
+   * delete the recruiter's own work.
+   *
+   * But it cannot simply be exempt either: the anchor has to LEARN the addition.
+   * Otherwise the very next model write re-emits the recruiter's new competency,
+   * the guard sees a name outside the anchor, and deletes it — the recruiter
+   * watches their addition vanish one turn after making it, with a
+   * `competency.invented` line blaming the model for it.
+   *
+   * So a manual edit that touches competencies EXTENDS the anchor. The set means
+   * "names legitimately on this scorecard": inherited from the position, plus
+   * whatever a human deliberately added. It never shrinks — a competency the
+   * recruiter removes can still be re-added by hand later, and re-widening the
+   * anchor on removal would be a way to smuggle names back in.
+   */
   patchField(
     id: string,
     field: string,
@@ -194,6 +253,12 @@ class DraftStore {
     const draft = this.store.get(id);
     if (!draft) return undefined;
     setByPath(draft.extractedFields as unknown as Record<string, unknown>, field, newValue);
+
+    if (draft.inheritedCompetencyKeys !== undefined && field.split(".")[0] === "competencies") {
+      const merged = new Set(draft.inheritedCompetencyKeys);
+      for (const k of competencyKeysOf(draft.extractedFields.competencies)) merged.add(k);
+      draft.inheritedCompetencyKeys = Array.from(merged);
+    }
     draft.lastManualEdit = {
       field,
       newValue,

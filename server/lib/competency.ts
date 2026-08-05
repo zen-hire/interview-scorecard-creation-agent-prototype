@@ -170,8 +170,90 @@ export function normalizeCompetencies(raw: unknown): CompetencyItem[] {
 }
 
 /** Case- and whitespace-insensitive key, so casing drift is repaired not punished. */
-function nameKey(name: string): string {
+export function competencyNameKey(name: string): string {
   return name.trim().toLowerCase();
+}
+
+/** Internal alias — the name this file used before the key became shared. */
+const nameKey = competencyNameKey;
+
+/** The name-keys of a competency list, for seeding or extending the anchor. */
+export function competencyKeysOf(competencies: unknown): string[] {
+  if (!Array.isArray(competencies)) return [];
+  const keys: string[] = [];
+  for (const c of competencies) {
+    const name = (c as CompetencyItem | null)?.name;
+    if (typeof name === "string" && name.trim().length > 0) {
+      const k = nameKey(name);
+      if (!keys.includes(k)) keys.push(k);
+    }
+  }
+  return keys;
+}
+
+/** One competency the model added that the scorecard is not allowed to carry. */
+export interface RejectedCompetency {
+  name: string;
+  /** Index in the array the model emitted, for the log line. */
+  index: number;
+}
+
+export interface ConstrainSetResult {
+  competencies: CompetencyItem[];
+  rejected: RejectedCompetency[];
+  changed: boolean;
+}
+
+/**
+ * ZEN-322 AC1 — hold the competency SET itself to the inherited anchor.
+ *
+ * THE BUG THIS EXISTS FOR. Membership used to be checked against the array being
+ * written, which the model can author. Given a seeded draft with no
+ * competencies, the model happily invented four ("Communication", "Problem
+ * Solving", "Adaptability", "Collaboration"), fabricated catalog ids for them
+ * (`md_comm_001`) and a `source` value that is not in the union (`"default"`),
+ * then mapped its questions onto them. Every internal cross-check agreed,
+ * `isComplete` went true, and nothing was logged. The refusal had been announced
+ * one turn earlier and was simply bypassed.
+ *
+ * So membership is now checked against `allowedKeys`, which lives on the draft
+ * and is never shown to a model.
+ *
+ * `allowedKeys === undefined` means "unseeded draft, no inheritance to enforce"
+ * and passes everything through — deliberately, per the product owner's decision
+ * that the bare path may still generate. An EMPTY array is the opposite and much
+ * stronger statement: seeded, nothing inherited, so nothing may be authored.
+ *
+ * Casing drift is repaired against the anchor exactly as it is for measured
+ * names, so a re-cased inherited competency is never mistaken for an invented one.
+ */
+export function constrainCompetencySet(
+  competencies: unknown,
+  allowedKeys: string[] | undefined,
+): ConstrainSetResult {
+  const list = Array.isArray(competencies) ? (competencies as CompetencyItem[]) : [];
+  if (allowedKeys === undefined) {
+    return { competencies: list, rejected: [], changed: false };
+  }
+  const allowed = new Set(allowedKeys);
+  const kept: CompetencyItem[] = [];
+  const rejected: RejectedCompetency[] = [];
+
+  list.forEach((c, index) => {
+    const name = typeof c?.name === "string" ? c.name.trim() : "";
+    if (name.length === 0) {
+      rejected.push({ name: String(c?.name ?? "(unnamed)"), index });
+      return;
+    }
+    if (!allowed.has(nameKey(name))) {
+      rejected.push({ name, index });
+      return;
+    }
+    kept.push(c);
+  });
+
+  const changed = rejected.length > 0;
+  return { competencies: changed ? kept : list, rejected, changed };
 }
 
 // ---------------------------------------------------------------------------
@@ -229,9 +311,15 @@ export function constrainToInheritedSet(fields: PartialScorecard): ConstrainResu
     return { fields, invented: [], changed: false };
   }
 
-  // The inherited set IS the scorecard's competencies array: nothing else
-  // authors it any more, so "in the competencies array" and "inherited" have
-  // become the same statement.
+  // Measured names are checked against the competencies array — but ONLY after
+  // `constrainCompetencySet` has already held that array to the draft's anchor.
+  //
+  // ⚠️ ORDER IS LOAD-BEARING. Run this alone and it proves nothing: the model can
+  // author `competencies` as well as `competenciesMeasured`, so on its own this
+  // check only confirms the model agreed with itself. That is exactly how four
+  // invented competencies shipped past 125 passing tests. The caller
+  // (`draftStore.setExtractedFields`) constrains the SET first and the MAPPINGS
+  // second, and the two together are what make "inherited" mean anything.
   const canonicalByKey = new Map<string, string>();
   for (const c of fields.competencies ?? []) {
     if (c && typeof c.name === "string" && c.name.trim().length > 0) {
@@ -345,10 +433,27 @@ export function reconcileCompetencies(
 
     const out: CompetencyItem = { ...c };
     if (id !== undefined) out.id = id;
+
+    // `source` and `category` are UNIONS, and the spread above copies whatever
+    // the model wrote — so an invented value used to survive in a typed field.
+    // It really happened: the model emitted `source: "default"`, which is not
+    // `'match' | 'create'`, and it was persisted and served.
+    //
+    // Unknown values are normalised to ABSENT rather than rejecting the whole
+    // competency. `source` is provenance metadata, not identity: dropping a
+    // competency over a bad enum would destroy recruiter-visible content, while
+    // keeping "default" would let a fabricated value leak downstream as if it
+    // were a fact. Absent is the honest statement — we do not know where this
+    // came from.
     if (source !== undefined) out.source = source;
+    else delete out.source;
+
     if (category !== undefined) {
       out.category = category;
       out.classification = classificationFor(category);
+    } else {
+      delete out.category;
+      delete out.classification;
     }
     // An absent-or-blank description must end up ABSENT, never "" — see
     // normalizeDescription for why the empty string is worse than nothing.
