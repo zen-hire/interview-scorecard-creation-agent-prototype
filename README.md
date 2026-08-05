@@ -84,6 +84,14 @@ same text loses nothing and duplicates nothing.
 |---|---|---|
 | `CHAT_MODEL` / `PANEL_MODEL` / `FINAL_MODEL` | see table above | Primary model per agent |
 | `CHAT_MODEL_FALLBACK` / `PANEL_MODEL_FALLBACK` / `FINAL_MODEL_FALLBACK` | see table above | Alternative model. Set to empty string to disable fallback for that agent |
+
+> **A fallback naming the same model as its primary is treated as no fallback.**
+> It cannot help — re-sending an identical request to an identical model fails
+> identically and bills a second call — so it is disabled and reported as
+> `status: "collapsed"` in `/api/health`, with a warning on the startup banner
+> naming both variables. Worth knowing because it happens easily: pinning
+> `PANEL_MODEL=claude-haiku-4-5-20251001` collides with that agent's default
+> fallback.
 | `DRAFT_COST_CAP_CENTS` | unset = no cap | Per-draft LLM budget in cents |
 | `HEALTH_PROBE_ON_STARTUP` | `false` | Probe all models once at boot instead of only on `/api/health` |
 

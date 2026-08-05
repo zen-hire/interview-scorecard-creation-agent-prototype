@@ -103,10 +103,12 @@ app.listen(port, () => {
   // the startup banner said `undefined` for every model, because it read env
   // vars that weren't set while the code defaults did the real work.
   for (const [agent, m] of Object.entries(models)) {
-    console.log(
-      `[server]   ${agent.padEnd(6)} model: ${m.primary}` +
-        (m.fallback ? `  (fallback: ${m.fallback})` : "  (no fallback)"),
-    );
+    const line = `[server]   ${agent.padEnd(6)} model: ${m.primary}  (${m.note})`;
+    // A COLLAPSED fallback is the dangerous state: something is configured, so
+    // it reads as safe, but the two names are the same model and it can't help.
+    // Warn on it rather than printing the same name twice and looking fine.
+    if (m.status === "collapsed") console.warn(line);
+    else console.log(line);
   }
   if (probeOnStartupEnabled()) {
     console.log("[server] HEALTH_PROBE_ON_STARTUP=true — probing models…");

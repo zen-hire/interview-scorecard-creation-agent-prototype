@@ -28,7 +28,7 @@
 // streaming probe stops after the first chunk. Three probes per minute, worst
 // case, is a rounding error.
 
-import { modelPlanFor, MODEL_FALLBACKS } from "./gateway.js";
+import { modelPlanFor, resolveFallback, type FallbackStatus } from "./gateway.js";
 import { callLlmJson, callLlmStream } from "./llm-client.js";
 import { asLlmCallError, SseErrorAgent } from "./llm-errors.js";
 import { HEALTH_LOG_ID, logEvent } from "./session-log.js";
@@ -241,12 +241,39 @@ export function probeOnStartupEnabled(): boolean {
   return (process.env.HEALTH_PROBE_ON_STARTUP ?? "").trim().toLowerCase() === "true";
 }
 
-/** Exposed for the health route so it can report what's configured even when a
- *  probe is skipped. */
-export function configuredModels(): Record<string, { primary: string; fallback: string | null }> {
-  return {
-    chat: { primary: modelPlanFor("chat").primary, fallback: MODEL_FALLBACKS.chat },
-    panel: { primary: modelPlanFor("panel").primary, fallback: MODEL_FALLBACKS.panel },
-    final: { primary: modelPlanFor("final").primary, fallback: MODEL_FALLBACKS.final },
+export interface ConfiguredModel {
+  primary: string;
+  /** The EFFECTIVE fallback — what would actually be used. `null` if none. */
+  fallback: string | null;
+  /** What env/defaults asked for, which may differ from `fallback`. */
+  fallbackConfigured: string | null;
+  status: FallbackStatus;
+  /** Plain-language explanation, safe to print or display. */
+  note: string;
+}
+
+/**
+ * What's configured, as opposed to what works — exposed for the health route
+ * and the startup banner.
+ *
+ * This reports the RESOLVED fallback, not the raw env value. Reporting the raw
+ * value was a real defect: with `.env`'s `PANEL_MODEL=claude-haiku-4-5-20251001`
+ * matching the default `PANEL_MODEL_FALLBACK`, `/api/health` advertised
+ * `"fallback": "claude-haiku-4-5-20251001"` for an agent whose fallback had
+ * already been collapsed to `null`. A reader must be able to tell "no fallback
+ * configured" from "fallback configured but useless", so both `status` and a
+ * written `note` travel alongside the value.
+ */
+export function configuredModels(): Record<SseErrorAgent, ConfiguredModel> {
+  const describe = (agent: SseErrorAgent): ConfiguredModel => {
+    const resolution = resolveFallback(agent);
+    return {
+      primary: modelPlanFor(agent).primary,
+      fallback: resolution.effective,
+      fallbackConfigured: resolution.configured,
+      status: resolution.status,
+      note: resolution.note,
+    };
   };
+  return { chat: describe("chat"), panel: describe("panel"), final: describe("final") };
 }

@@ -257,6 +257,27 @@ function isAsyncIterable(
   return typeof v === "object" && v !== null && Symbol.asyncIterator in v;
 }
 
+/**
+ * The fallback model we may actually use — `null` if there isn't a usable one.
+ *
+ * `modelPlanFor()` already collapses a fallback that equals its primary, so in
+ * normal operation this guard never fires. It exists because the collapse must
+ * hold WHEREVER a plan comes from, not only when it came from the env: a plan
+ * built by hand (a probe, a test, future code) that names the same model twice
+ * would otherwise make the chokepoint re-send an identical request to an
+ * identical model, fail identically, and bill a second call to learn nothing.
+ */
+function usableFallback(plan: ModelPlan): string | null {
+  if (plan.fallback === null) return null;
+  if (plan.fallback === plan.primary) {
+    console.warn(
+      `[llm-client] ${plan.agent}: fallback "${plan.fallback}" is the same model as the primary — ignoring it rather than repeating the identical request.`,
+    );
+    return null;
+  }
+  return plan.fallback;
+}
+
 // ---------- public API ----------
 
 /**
@@ -310,17 +331,18 @@ export async function callLlmJson(
       primaryErr,
       Date.now() - t0,
     );
-    if (!primaryFailure.normalized.fallbackEligible || plan.fallback === null) {
+    const fallback = usableFallback(plan);
+    if (!primaryFailure.normalized.fallbackEligible || fallback === null) {
       throw primaryFailure;
     }
-    await logFallback(ctx, plan.primary, plan.fallback, fallbackReason(primaryFailure));
+    await logFallback(ctx, plan.primary, fallback, fallbackReason(primaryFailure));
     const t1 = Date.now();
     try {
-      return await attempt(plan.fallback, true);
+      return await attempt(fallback, true);
     } catch (fallbackErr) {
       // Both models are out. Surface the FALLBACK's failure — it is the more
       // recent fact, and the primary's is already in the log two lines up.
-      throw await reportFailure(ctx, plan.fallback, fallbackErr, Date.now() - t1);
+      throw await reportFailure(ctx, fallback, fallbackErr, Date.now() - t1);
     }
   }
 }
@@ -401,10 +423,11 @@ export async function callLlmStream(
 
   // The safety rule: never re-run a stream the user has already seen part of.
   const alreadyStreamed = first.consumed > 0;
+  const fallback = usableFallback(plan);
   if (
     alreadyStreamed ||
     !primaryFailure.normalized.fallbackEligible ||
-    plan.fallback === null
+    fallback === null
   ) {
     if (alreadyStreamed && primaryFailure.normalized.fallbackEligible) {
       console.warn(
@@ -414,8 +437,8 @@ export async function callLlmStream(
     throw primaryFailure;
   }
 
-  await logFallback(ctx, plan.primary, plan.fallback, fallbackReason(primaryFailure));
-  const second = await attempt(plan.fallback, true);
+  await logFallback(ctx, plan.primary, fallback, fallbackReason(primaryFailure));
+  const second = await attempt(fallback, true);
   if (second.result) return second.result;
-  throw await reportFailure(ctx, plan.fallback, second.error, second.latencyMs);
+  throw await reportFailure(ctx, fallback, second.error, second.latencyMs);
 }

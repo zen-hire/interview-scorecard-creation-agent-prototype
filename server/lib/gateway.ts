@@ -88,18 +88,90 @@ function envFallback(varName: string, dflt: string): string | null {
 export interface ModelPlan {
   agent: "chat" | "panel" | "final";
   primary: string;
+  /** The model we will ACTUALLY fall back to. `null` means there isn't one. */
   fallback: string | null;
 }
 
+/**
+ * Why an agent does or doesn't have a working fallback.
+ *
+ * `collapsed` is its own state — and the reason this type exists — because it
+ * is the one that lies. `.env` here pins `PANEL_MODEL=claude-haiku-4-5-20251001`,
+ * which is ALSO the default `PANEL_MODEL_FALLBACK`, so the two resolve to the
+ * same model and the panel agent has no usable alternative at all. Reporting
+ * that as a configured fallback is worse than reporting none: it tells an
+ * operator a safety net exists when it doesn't. The defaults are not the bug —
+ * ANY env can recreate this collision — so it is handled here, at the point of
+ * resolution, rather than by nudging the default values around.
+ */
+export type FallbackStatus =
+  /** A real alternative model, different from the primary. */
+  | "active"
+  /** Deliberately disabled (env var set to an empty string). */
+  | "none"
+  /** Configured, but identical to the primary — so it cannot help. Disabled. */
+  | "collapsed";
+
+export interface FallbackResolution {
+  /** What env/defaults asked for, before the collapse check. */
+  configured: string | null;
+  /** What we will actually use. `null` for both `none` and `collapsed`. */
+  effective: string | null;
+  status: FallbackStatus;
+  /** Human-readable, safe for a startup banner or a health payload. */
+  note: string;
+}
+
+const FALLBACK_ENV_VARS = {
+  chat: { primary: "CHAT_MODEL", fallback: "CHAT_MODEL_FALLBACK" },
+  panel: { primary: "PANEL_MODEL", fallback: "PANEL_MODEL_FALLBACK" },
+  final: { primary: "FINAL_MODEL", fallback: "FINAL_MODEL_FALLBACK" },
+} as const;
+
+/**
+ * Pure collapse check. Split out from `resolveFallback` so it can be unit
+ * tested without reaching through module-level env state.
+ */
+export function resolveFallbackFor(
+  primary: string,
+  configured: string | null,
+  envVars: { primary: string; fallback: string },
+): FallbackResolution {
+  if (configured === null) {
+    return {
+      configured: null,
+      effective: null,
+      status: "none",
+      note: `no fallback (${envVars.fallback} is empty)`,
+    };
+  }
+  if (configured === primary) {
+    return {
+      configured,
+      effective: null,
+      status: "collapsed",
+      note:
+        `fallback DISABLED — ${envVars.fallback} names the same model as ` +
+        `${envVars.primary} ("${primary}"), so it could not help`,
+    };
+  }
+  return {
+    configured,
+    effective: configured,
+    status: "active",
+    note: `fallback: ${configured}`,
+  };
+}
+
+export function resolveFallback(agent: "chat" | "panel" | "final"): FallbackResolution {
+  return resolveFallbackFor(MODELS[agent], MODEL_FALLBACKS[agent], FALLBACK_ENV_VARS[agent]);
+}
+
 export function modelPlanFor(agent: "chat" | "panel" | "final"): ModelPlan {
-  const primary = MODELS[agent];
-  const fallback = MODEL_FALLBACKS[agent];
   return {
     agent,
-    primary,
-    // A fallback identical to the primary is not a fallback. This happens the
-    // moment someone pins CHAT_MODEL to the same value as CHAT_MODEL_FALLBACK.
-    fallback: fallback && fallback !== primary ? fallback : null,
+    primary: MODELS[agent],
+    fallback: resolveFallback(agent).effective,
   };
 }
 

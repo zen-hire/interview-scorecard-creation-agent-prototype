@@ -29,7 +29,8 @@ import {
   LlmCreateFn,
 } from "../server/lib/llm-client.js";
 import { draftStore } from "../server/draft-store.js";
-import type { ModelPlan } from "../server/lib/gateway.js";
+import { modelPlanFor, resolveFallbackFor, type ModelPlan } from "../server/lib/gateway.js";
+import { configuredModels } from "../server/lib/health-probe.js";
 
 // ---------- tiny assertion harness ----------
 
@@ -360,6 +361,119 @@ section("model fallback");
   eq("stream failing mid-answer → no fallback replay", seen.join(","), "primary-x");
   eq("stream failing mid-answer → only the primary's partial text was emitted", deltas.join(""), "half a sen");
   resetLlmTransport();
+}
+
+// ---------- 2b. a fallback equal to its primary is no fallback ----------
+//
+// Regression: `.env` pins `PANEL_MODEL=claude-haiku-4-5-20251001`, which is
+// also the default `PANEL_MODEL_FALLBACK`. The two collapse onto one model, so
+// the panel agent has NO usable alternative — while `/api/health` and the
+// startup banner both cheerfully reported one. Any env can recreate the
+// collision, so it is handled at resolution time and again at the chokepoint.
+
+section("fallback that collapses onto the primary");
+
+{
+  const envVars = { primary: "PANEL_MODEL", fallback: "PANEL_MODEL_FALLBACK" };
+
+  const collapsed = resolveFallbackFor("claude-haiku-4-5-20251001", "claude-haiku-4-5-20251001", envVars);
+  eq("same model twice → status collapsed", collapsed.status, "collapsed");
+  eq("same model twice → no effective fallback", collapsed.effective, null);
+  eq(
+    "same model twice → what was configured is still reported, so the cause is visible",
+    collapsed.configured,
+    "claude-haiku-4-5-20251001",
+  );
+  check(
+    "same model twice → the note names both env vars so an operator can fix it",
+    collapsed.note.includes("PANEL_MODEL_FALLBACK") && collapsed.note.includes("PANEL_MODEL"),
+    collapsed.note,
+  );
+  check(
+    "collapsed reads as DISABLED, not as a configured fallback",
+    /disabled/i.test(collapsed.note),
+    collapsed.note,
+  );
+
+  const none = resolveFallbackFor("claude-sonnet-4-6", null, envVars);
+  eq("empty env → status none", none.status, "none");
+  eq("empty env → no effective fallback", none.effective, null);
+  check(
+    "'none' and 'collapsed' are distinguishable to a reader",
+    none.note !== collapsed.note,
+  );
+
+  const active = resolveFallbackFor("claude-sonnet-4-6", "gpt-5.1", envVars);
+  eq("different model → status active", active.status, "active");
+  eq("different model → it is used", active.effective, "gpt-5.1");
+}
+
+{
+  // The chokepoint must not issue the duplicate call even if handed a
+  // collapsed plan directly.
+  const collapsedPlan: ModelPlan = { agent: "panel", primary: "same-model", fallback: "same-model" };
+  const seen: string[] = [];
+  setLlmTransport(async (body) => {
+    seen.push(String(body.model));
+    throw EMPTY_BODY_400();
+  });
+  let caught: unknown = null;
+  try {
+    await callLlmJson({ agent: "panel", draftId: null }, collapsedPlan, {
+      messages: [{ role: "user", content: "hi" }],
+    });
+  } catch (e) {
+    caught = e;
+  }
+  check("collapsed plan → the error still surfaces", caught instanceof LlmCallError);
+  eq("collapsed plan → EXACTLY ONE gateway call is made", seen.length, 1);
+  eq("collapsed plan → the identical request is not repeated", seen.join(","), "same-model");
+  resetLlmTransport();
+}
+
+{
+  // Same guard on the streaming path.
+  const collapsedStreamPlan: ModelPlan = { agent: "chat", primary: "same-model", fallback: "same-model" };
+  const seen: string[] = [];
+  setLlmTransport(async (body) => {
+    seen.push(String(body.model));
+    throw EMPTY_BODY_400();
+  });
+  let caught: unknown = null;
+  try {
+    await callLlmStream(
+      { agent: "chat", draftId: null },
+      collapsedStreamPlan,
+      { messages: [{ role: "user", content: "hi" }] },
+      () => {
+        /* nothing should stream */
+      },
+    );
+  } catch (e) {
+    caught = e;
+  }
+  check("collapsed plan (streaming) → the error still surfaces", caught instanceof LlmCallError);
+  eq("collapsed plan (streaming) → EXACTLY ONE gateway call is made", seen.length, 1);
+  resetLlmTransport();
+}
+
+{
+  // And the agent is REPORTED as having no fallback — the half that was
+  // actually broken, since /api/health was reading the raw env value.
+  const reported = configuredModels();
+  for (const agent of ["chat", "panel", "final"] as const) {
+    const m = reported[agent];
+    check(
+      `${agent}: reported fallback matches the one that would really be used`,
+      m.fallback === modelPlanFor(agent).fallback,
+      `reported ${String(m.fallback)}, plan says ${String(modelPlanFor(agent).fallback)}`,
+    );
+    check(
+      `${agent}: a disabled fallback is never reported as a model name`,
+      m.status === "active" ? m.fallback !== null : m.fallback === null,
+      `status=${m.status} fallback=${String(m.fallback)}`,
+    );
+  }
 }
 
 // ---------- 3. cost cap (AC5) ----------
