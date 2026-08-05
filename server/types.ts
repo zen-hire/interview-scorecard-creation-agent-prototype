@@ -7,12 +7,43 @@
 
 export type InterviewType = "1-way-audio" | "1-way-video" | "2-way-live";
 
-export type CompetencyCategory =
-  | "Soft"
-  | "Hard"
-  | "Personality"
-  | "Language"
-  | "Value";
+/**
+ * ZEN-330 — production's competency categories, verbatim. These five strings
+ * are the ONLY values that exist; there is no sixth.
+ *
+ * They replace an invented set ("Soft" | "Hard" | "Personality" | "Language" |
+ * "Value") that this prototype made up while it was still generating its own
+ * competencies. Nothing upstream ever emitted those, so every scorecard built
+ * before this change carried categories production would not recognise. Drafts
+ * persisted with the old values are migrated on load — see
+ * `lib/competency.ts` `LEGACY_CATEGORY_ALIASES`.
+ *
+ * Declared as a const array so the type and the runtime validator cannot drift.
+ */
+export const COMPETENCY_CATEGORIES = [
+  "Job Related Skills - Soft",
+  "Job Related Skills - Hard",
+  "Personality Traits & Culture Fit",
+  "Cognitive abilities",
+  "Language skills",
+] as const;
+
+export type CompetencyCategory = (typeof COMPETENCY_CATEGORIES)[number];
+
+/**
+ * Derived from `category` by production's own mapping — never sent independently
+ * and never guessed. Hard/Soft map to themselves; everything else, including an
+ * unknown or absent category, is `exclude`. See `classificationFor()`.
+ */
+export type CompetencyClassification = "hard" | "soft" | "exclude";
+
+/**
+ * Where a competency came from on the position side: `match` = it resolved to a
+ * row in the skills catalog, `create` = it was minted from an unmatched skill
+ * the recruiter typed. A `create` competency legitimately has NO description —
+ * that is the fallback case ZEN-327 AC5 exists for, not a bug.
+ */
+export type CompetencySource = "match" | "create";
 
 export type QuestionCategory =
   | "behavioral"
@@ -31,10 +62,51 @@ export interface ScoringRubricBand {
   description: string;
 }
 
+/**
+ * ZEN-330 — the shape that actually arrives at `POST /api/draft` from the
+ * position app, per competency.
+ *
+ * WHY SO MUCH IS OPTIONAL. A draft can be born two ways, and only one of them
+ * carries provenance:
+ *
+ *   - SEEDED (the canon path, ZEN-322): the position app sends `id`, `category`,
+ *     `classification` and `source` on every competency. All four are present.
+ *   - UNSEEDED (`POST /api/draft {}` — this repo's own smoke/canned-scenario
+ *     tests and the dead-end standalone client): there is no position behind the
+ *     draft, so there is no catalog id to carry and no provenance to record.
+ *
+ * Marking the provenance fields required would therefore be a lie about the
+ * unseeded path, and would force us to mint fake ids just to satisfy the
+ * compiler — which is exactly the drift `id` exists to prevent. `name` is the
+ * one field both paths always have, so it is the one field that stays required
+ * alongside the scoring fields.
+ */
 export interface CompetencyItem {
+  /**
+   * ZEN-327 AC2 — carried for IDENTITY, never for lookup.
+   *
+   * ⚠️ This service must NEVER gain database access to resolve this id. It is
+   * deliberately a black box reached only over HTTP (see the service contract
+   * referenced from `routes/draft.ts`), and a lookup would break both that
+   * boundary and the story about porting this agent elsewhere.
+   *
+   * A snapshot is also arguably the more correct model: the scorecard was
+   * authored against the definition that was true at authoring time, and a
+   * description someone rewrites a year later must not silently change what an
+   * existing scorecard means.
+   *
+   * Absent on unseeded drafts, which have no position and therefore no catalog
+   * row to point at.
+   */
+  id?: string;
   name: string;
   description?: string;
-  category: CompetencyCategory;
+  /** Absent only on unseeded drafts. Migrated on load if it holds a legacy value. */
+  category?: CompetencyCategory;
+  /** Derived from `category`; see `classificationFor()`. Never guessed. */
+  classification?: CompetencyClassification;
+  /** Absent on unseeded drafts — nothing minted them from a position. */
+  source?: CompetencySource;
   importance: number; // 1-5
   willBeScoredByAi: boolean;
   rubric?: ScoringRubricBand[];

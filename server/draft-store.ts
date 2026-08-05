@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { DraftState, PartialPosition } from "./types.js";
 import { computeCompletion } from "./lib/completion.js";
 import { loadCompanyContext } from "./lib/company-context.js";
+import { normalizeCompetencies } from "./lib/competency.js";
 
 class DraftStore {
   private store = new Map<string, DraftState>();
@@ -17,10 +18,15 @@ class DraftStore {
       try {
         const raw = readFileSync(path, "utf8");
         const parsed = JSON.parse(raw) as Record<string, DraftState>;
+        let migrated = 0;
         for (const [id, draft] of Object.entries(parsed)) {
+          if (migrateLoadedDraft(draft)) migrated++;
           this.store.set(id, draft);
         }
-        console.log(`[draft-store] loaded ${this.store.size} drafts from ${path}`);
+        console.log(
+          `[draft-store] loaded ${this.store.size} drafts from ${path}` +
+            (migrated > 0 ? ` (${migrated} had competencies migrated to the ZEN-330 shape)` : ""),
+        );
       } catch (e) {
         console.warn(`[draft-store] could not parse ${path}, starting fresh`, e);
       }
@@ -63,8 +69,20 @@ class DraftStore {
     const baseFields: PartialPosition = {
       scorecardContext: loadCompanyContext(),
     };
+    // ZEN-330: normalize the seeded competencies at the seam, so the rest of the
+    // server only ever sees the canonical shape — real category values, a
+    // classification derived from them, and whitespace-only descriptions already
+    // collapsed to absent (ZEN-327 AC5). Doing it once here beats every reader
+    // re-deriving it and disagreeing.
     const extractedFields = seed?.extractedFields
-      ? { ...baseFields, ...seed.extractedFields, scorecardContext: baseFields.scorecardContext }
+      ? {
+          ...baseFields,
+          ...seed.extractedFields,
+          ...(seed.extractedFields.competencies !== undefined
+            ? { competencies: normalizeCompetencies(seed.extractedFields.competencies) }
+            : {}),
+          scorecardContext: baseFields.scorecardContext,
+        }
       : baseFields;
 
     const opener = seed?.openingMessage ?? {
@@ -218,6 +236,37 @@ class DraftStore {
     draft.updatedAt = new Date().toISOString();
     this.flush();
     return draft;
+  }
+}
+
+/**
+ * ZEN-330 — bring one draft loaded from disk up to the current competency shape.
+ *
+ * A `drafts.json` written before this ticket holds the invented categories
+ * ("Soft", "Hard", …) and no `id` / `classification` / `source`. Those drafts
+ * must keep opening: the whole point of `--persist` is that a session survives a
+ * server restart, and throwing here would take down startup for every draft
+ * because one old one is stale.
+ *
+ * So this DEGRADES rather than rejecting — legacy categories are translated,
+ * unrecognisable ones are dropped to absent, and anything with no usable name is
+ * removed. Mutates in place (the caller owns the object) and reports whether it
+ * changed anything, purely so startup can say so out loud instead of migrating
+ * silently.
+ */
+function migrateLoadedDraft(draft: DraftState): boolean {
+  try {
+    const current = draft?.extractedFields?.competencies;
+    if (!Array.isArray(current) || current.length === 0) return false;
+    const before = JSON.stringify(current);
+    const normalized = normalizeCompetencies(current);
+    if (JSON.stringify(normalized) === before) return false;
+    draft.extractedFields.competencies = normalized;
+    return true;
+  } catch (e) {
+    // A malformed draft must not stop the other drafts from loading.
+    console.warn("[draft-store] could not migrate a persisted draft's competencies", e);
+    return false;
   }
 }
 

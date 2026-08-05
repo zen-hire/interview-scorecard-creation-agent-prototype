@@ -27,9 +27,12 @@ Trust \`panelEditedFields\` as the canonical source for any value present there.
   "scorecardContext": { ...verbatim from panelEditedFields if present... },
   "competencies": [
     {
+      "id": "<carry through verbatim if present — NEVER invent one>",
       "name": "...",
       "description": "...",
-      "category": "Soft" | "Hard" | "Personality" | "Language" | "Value",
+      "category": "Job Related Skills - Soft" | "Job Related Skills - Hard" | "Personality Traits & Culture Fit" | "Cognitive abilities" | "Language skills",
+      "classification": "hard" | "soft" | "exclude",
+      "source": "match" | "create",
       "importance": 1-5,
       "willBeScoredByAi": true
     }
@@ -58,6 +61,8 @@ Trust \`panelEditedFields\` as the canonical source for any value present there.
 - \`audioOnly\` MUST be true iff \`interviewType === "1-way-audio"\`.
 - Every question MUST have \`group\` set to one of "demo" | "default" | "speechProcessing", and \`isSpeechProcessing\` MUST be true iff group === "speechProcessing".
 - \`competenciesMeasured\` MUST be a subset of the names in the top-level \`competencies\` array — never invent.
+- Competencies are INHERITED from the position, not authored here. Pass every competency through verbatim: keep its \`id\`, \`category\`, \`classification\` and \`source\` exactly as given, and never add, drop, rename or re-categorise one. If a competency has no \`id\`, leave it absent — do NOT fabricate one.
+- The five \`category\` values above are the ONLY valid ones. Never emit any other string.
 - Each \`rubrics[].competencyName\` MUST appear in \`competenciesMeasured\` for that same question.
 - \`totalTimeLimit\`, \`timeLimit\`, \`preparationTime\` are INTEGER SECONDS.
 - Pass through \`scorecardContext\` verbatim from \`panelEditedFields\` if present.

@@ -4,12 +4,17 @@
 
 export type InterviewType = "1-way-audio" | "1-way-video" | "2-way-live";
 
+// ZEN-330 — production's five real category values, mirroring server/types.ts.
 export type CompetencyCategory =
-  | "Soft"
-  | "Hard"
-  | "Personality"
-  | "Language"
-  | "Value";
+  | "Job Related Skills - Soft"
+  | "Job Related Skills - Hard"
+  | "Personality Traits & Culture Fit"
+  | "Cognitive abilities"
+  | "Language skills";
+
+export type CompetencyClassification = "hard" | "soft" | "exclude";
+
+export type CompetencySource = "match" | "create";
 
 export type QuestionCategory =
   | "behavioral"
@@ -27,9 +32,12 @@ export interface ScoringRubricBand {
 }
 
 export interface CompetencyItem {
+  id?: string;
   name: string;
   description?: string;
-  category: CompetencyCategory;
+  category?: CompetencyCategory;
+  classification?: CompetencyClassification;
+  source?: CompetencySource;
   importance: number;
   willBeScoredByAi: boolean;
   rubric?: ScoringRubricBand[];

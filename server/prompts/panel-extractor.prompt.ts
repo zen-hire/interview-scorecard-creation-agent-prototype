@@ -43,9 +43,12 @@ isComplete = true ONLY when all 6 required are filled AND the questions array co
   "scorecardContext": { "name": "ZenHire", "industry": "Recruitment SaaS", "sizeRange": "11-50", "description": "..." },
   "competencies": [
     {
+      "id": "md_9f2c1a…",
       "name": "Customer Focus",
       "description": "Taking action to meet or exceed customer expectations…",
-      "category": "Soft",
+      "category": "Job Related Skills - Soft",
+      "classification": "soft",
+      "source": "match",
       "importance": 4,
       "willBeScoredByAi": true
     }
@@ -71,9 +74,7 @@ isComplete = true ONLY when all 6 required are filled AND the questions array co
 - \`role\` (string) — target position name.
 - \`interviewType\` — one of "1-way-audio" | "1-way-video" | "2-way-live". Chips with spaces map by replacing space with hyphen. Set \`audioOnly\` = true ONLY when interviewType === "1-way-audio".
 - \`totalTimeLimit\` — INTEGER SECONDS. Chips "5 min", "10 min", "15 min", "30 min" → 300, 600, 900, 1800.
-- \`competencies\` — ARRAY of objects. For each chip the recruiter picked, add one entry:
-  \`{ "name": "<chip text>", "description": "<one-sentence role-tailored definition>", "category": "Soft" | "Hard" | "Personality" | "Language" | "Value", "importance": 3, "willBeScoredByAi": true }\`.
-  Category heuristic: Customer Focus / Empathy / Communication / Active Listening → "Soft"; Technical Proficiency / Procedure Knowledge / Product Knowledge → "Hard"; Confidence / Openness / Honesty-Humility → "Personality"; English Fluency / Vocabulary / Pronunciation → "Language"; company values → "Value".
+- \`competencies\` — ARRAY of objects, INHERITED from the position. The only valid \`category\` values are "Job Related Skills - Soft", "Job Related Skills - Hard", "Personality Traits & Culture Fit", "Cognitive abilities" and "Language skills". Carry \`id\`, \`category\`, \`classification\` and \`source\` through verbatim wherever they are present, and never fabricate an \`id\`.
 
 # The "questions" trigger turn — generate the FULL scorecard
 
@@ -88,7 +89,7 @@ If competencies aren't already set, pick 6-8 competencies tailored to the role +
   - For 1-way-audio interviews specifically: ALWAYS include the Language trio — "English Fluency", "English Vocabulary", "English Pronunciation" — as category="Language", importance=4. These are what makes audio-only interviews scoreable.
 
 For each competency, emit:
-  \`{ "name": "...", "description": "<one-sentence role-tailored definition>", "category": "Soft" | "Hard" | "Personality" | "Language" | "Value", "importance": <1-5, default 3>, "willBeScoredByAi": true }\`
+  \`{ "name": "...", "description": "<one-sentence role-tailored definition>", "category": "Job Related Skills - Soft" | "Job Related Skills - Hard" | "Personality Traits & Culture Fit" | "Cognitive abilities" | "Language skills", "importance": <1-5, default 3>, "willBeScoredByAi": true }\`
 
 Importance heuristic: 5 for must-haves directly relevant to the role's core task, 4 for important supporting skills, 3 for general professional competencies, 2 for nice-to-haves.
 

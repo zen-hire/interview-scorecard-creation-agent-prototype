@@ -379,7 +379,7 @@ function CompetencyListEditor({
       : [
           {
             name: "",
-            category: "Soft",
+            category: "Job Related Skills - Soft",
             importance: 3,
             willBeScoredByAi: true,
           },
@@ -391,7 +391,7 @@ function CompetencyListEditor({
   const add = () =>
     setList((prev) => [
       ...prev,
-      { name: "", category: "Soft", importance: 3, willBeScoredByAi: true },
+      { name: "", category: "Job Related Skills - Soft", importance: 3, willBeScoredByAi: true },
     ]);
   return (
     <>
@@ -409,11 +409,11 @@ function CompetencyListEditor({
               onChange={(e) => update(i, { category: e.target.value as CompetencyCategory })}
               className="px-2 py-2 rounded-lg border border-zen-border focus:border-zen-primary outline-none text-sm"
             >
-              <option value="Soft">Soft</option>
-              <option value="Hard">Hard</option>
-              <option value="Personality">Personality</option>
-              <option value="Language">Language</option>
-              <option value="Value">Value</option>
+              <option value="Job Related Skills - Soft">Job Related Skills - Soft</option>
+              <option value="Job Related Skills - Hard">Job Related Skills - Hard</option>
+              <option value="Personality Traits & Culture Fit">Personality Traits & Culture Fit</option>
+              <option value="Cognitive abilities">Cognitive abilities</option>
+              <option value="Language skills">Language skills</option>
             </select>
             <input
               type="number"
@@ -490,11 +490,11 @@ function CompetencySingleEditor({
               }
               className="w-full px-3 py-2 rounded-lg border border-zen-border outline-none text-sm"
             >
-              <option value="Soft">Soft</option>
-              <option value="Hard">Hard</option>
-              <option value="Personality">Personality</option>
-              <option value="Language">Language</option>
-              <option value="Value">Value</option>
+              <option value="Job Related Skills - Soft">Job Related Skills - Soft</option>
+              <option value="Job Related Skills - Hard">Job Related Skills - Hard</option>
+              <option value="Personality Traits & Culture Fit">Personality Traits & Culture Fit</option>
+              <option value="Cognitive abilities">Cognitive abilities</option>
+              <option value="Language skills">Language skills</option>
             </select>
           </div>
           <div className="w-28">
