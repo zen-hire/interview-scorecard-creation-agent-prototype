@@ -1,9 +1,17 @@
-// Convenience runner: schema layer first (no API cost), then scenarios.
+// Convenience runner.
+//
+// ORDER IS LOAD-BEARING: everything that costs nothing runs first, and the
+// live-gateway scenarios run last. A failure in the free layers short-circuits
+// the run before a single token is billed.
 
 import { spawnSync } from "node:child_process";
 
 const cmds: { name: string; args: string[] }[] = [
   { name: "schema validation", args: ["tests/schema-validator.test.ts"] },
+  // ZEN-317 — both stubbed, no network, no spend.
+  { name: "llm resilience: errors / fallback / cost cap", args: ["tests/llm-resilience.test.ts"] },
+  { name: "failure paths: chat SSE + health probe", args: ["tests/failure-paths.test.ts"] },
+  // ---- everything below here spends real money ----
   { name: "canned scenarios (LLM)", args: ["tests/canned-scenarios.test.ts"] },
 ];
 

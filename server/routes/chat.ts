@@ -48,10 +48,19 @@ chatRouter.post("/", async (req, res) => {
       if (!closed) emit(e);
     });
   } catch (e) {
+    // ZEN-317 last-resort net. `runChatTurn` handles agent failures itself and
+    // emits a proper error event; anything reaching here is a bug in the
+    // orchestrator, not a model problem — so it must NOT leak the raw
+    // exception message to the browser the way it used to.
+    console.error("[chat-route] unhandled error in runChatTurn:", e);
     if (!closed) {
       emit({
         type: "error",
-        message: e instanceof Error ? e.message : "Unknown error",
+        message:
+          "Something went wrong on our side. Your draft is saved — try again.",
+        code: "unknown",
+        retryable: true,
+        agent: "chat",
       });
       emit({ type: "done" });
     }

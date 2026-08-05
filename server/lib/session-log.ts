@@ -35,7 +35,36 @@ export type SessionEventType =
   | "manual-edit"
   | "finalize-request"
   | "finalize-response"
-  | "error";
+  | "error"
+  // ---- ZEN-317 observability events ----
+  // Dotted names, unlike the older hyphenated ones, because these are the
+  // cross-cutting reliability events named in the ticket's logging table and
+  // they read better when grepped together (`jq 'select(.type|startswith("llm."))'`).
+  /** error — any agent's LLM call threw. Carries agent/model/status/body/latency. */
+  | "llm.call.failed"
+  /** warn — the primary model rejected the request shape and the alternative was used. */
+  | "llm.model.fallback"
+  /** warn — an extractor returned unparseable or empty JSON (previously swallowed). */
+  | "llm.extraction.invalid"
+  /** warn — a draft reached DRAFT_COST_CAP_CENTS and further calls were refused. */
+  | "draft.cost.capped"
+  /** info — the shrink-don't-drop time-budget enforcer rewrote question timings. */
+  | "timebudget.clamped"
+  /** error — a /api/health probe found a configured model that rejects our request shape. */
+  | "health.model.probe.failed";
+
+/**
+ * Synthetic draft id for events that belong to no draft — today only the
+ * health probe (ZEN-317 AC4).
+ *
+ * WHY a synthetic id rather than a second log path: `logEvent` is keyed by
+ * draft id because one file per draft is what makes a session replayable, and
+ * every existing tool (`npm run logs`, `npm run logs:show`, the jq recipes
+ * above) assumes that layout. Giving the probe its own pseudo-draft keeps all
+ * of those working for free. The leading underscore cannot collide with a
+ * `randomUUID()` draft id, and it sorts to the top of `logs/`.
+ */
+export const HEALTH_LOG_ID = "_health";
 
 export async function logEvent(
   draftId: string,

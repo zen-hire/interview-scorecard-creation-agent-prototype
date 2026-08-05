@@ -11,7 +11,9 @@
 // before. The remaining fields (quickReplies, mode, nextField) are parsed
 // from the full JSON once the stream completes.
 
-import { gateway, MODELS, extractJsonObject } from "../lib/gateway.js";
+import { modelPlanFor, extractJsonObject } from "../lib/gateway.js";
+import { callLlmStream } from "../lib/llm-client.js";
+import { HEALTH_LOG_ID, logEvent } from "../lib/session-log.js";
 import {
   CHAT_SYSTEM_PROMPT,
   CHAT_RESPONSE_SCHEMA,
@@ -34,7 +36,11 @@ export interface ChatAgentResult {
     chunks: number;
     textDeltaCount: number;
     rawResponse: string;
+    /** The model returned no usable text and we synthesized a question. */
     fallbackUsed: boolean;
+    /** ZEN-317: the PRIMARY model was rejected and the alternative answered. */
+    modelFallbackUsed: boolean;
+    costCents: number;
     requestMessages: { role: string; content: string }[];
   };
 }
@@ -43,6 +49,13 @@ export interface RunChatAgentArgs {
   stateRecap: string;
   chatHistory: ChatMessage[];
   onDelta?: (delta: string) => void;
+  /**
+   * ZEN-317 — billing/logging context. Optional so the existing smoke scripts
+   * that call this agent standalone keep working; when omitted the call is not
+   * billed to a draft and its failures log under `_health`.
+   */
+  draftId?: string | null;
+  turnIdx?: number;
 }
 
 const FALLBACK_QUESTIONS: Record<string, string> = {
@@ -80,32 +93,36 @@ export async function runChatAgent(args: RunChatAgentArgs): Promise<ChatAgentRes
     { role: "system", content: stateRecap },
   ];
 
-  const t0 = Date.now();
-  const stream = await gateway.chat.completions.create({
-    model: MODELS.chat,
-    messages,
-    response_format: CHAT_RESPONSE_SCHEMA,
-    stream: true,
-    temperature: 0.4,
-    max_tokens: 800,
-  });
-
   const streamer = new JsonTextStreamer();
-  let rawResponse = "";
-  let chunkCount = 0;
   let textDeltaCount = 0;
 
-  for await (const chunk of stream) {
-    chunkCount++;
-    const delta = chunk.choices?.[0]?.delta?.content;
-    if (typeof delta !== "string" || delta.length === 0) continue;
-    rawResponse += delta;
-    const newText = streamer.feed(delta);
-    if (newText.length > 0) {
-      textDeltaCount++;
-      onDelta?.(newText);
-    }
-  }
+  // ZEN-317: the raw `gateway.chat.completions.create()` call used to live
+  // here. It now goes through the chokepoint, which owns model choice,
+  // fallback-on-request-rejection, cost accounting and failure logging. This
+  // agent keeps only what is genuinely its own: peeling the `text` field out
+  // of the streaming JSON so the bubble types out live.
+  const stream = await callLlmStream(
+    {
+      agent: "chat",
+      draftId: args.draftId ?? null,
+      ...(args.turnIdx !== undefined ? { turnIdx: args.turnIdx } : {}),
+    },
+    modelPlanFor("chat"),
+    {
+      messages,
+      response_format: CHAT_RESPONSE_SCHEMA,
+      temperature: 0.4,
+      max_tokens: 800,
+    },
+    (delta) => {
+      const newText = streamer.feed(delta);
+      if (newText.length > 0) {
+        textDeltaCount++;
+        onDelta?.(newText);
+      }
+    },
+  );
+  const rawResponse = stream.rawText;
 
   // Parse the full JSON for meta fields.
   let meta: ChatAgentMeta = {
@@ -128,7 +145,17 @@ export async function runChatAgent(args: RunChatAgentArgs): Promise<ChatAgentRes
           : "name",
     };
   } catch (e) {
+    // ZEN-317: this used to be a console.warn and nothing else, so a model
+    // that quietly stopped honouring the strict schema showed up only as
+    // "the quick-reply buttons disappeared" with no trace anywhere.
     console.warn("[chat-agent] failed to parse final JSON response", e);
+    void logEvent(args.draftId ?? HEALTH_LOG_ID, "llm.extraction.invalid", {
+      agent: "chat",
+      model: stream.model,
+      ...(args.turnIdx !== undefined ? { turnIdx: args.turnIdx } : {}),
+      reason: e instanceof Error ? `${e.name}: ${e.message}` : String(e),
+      rawResponse: truncateForLog(rawResponse),
+    });
   }
 
   // Prefer the streamed text; fall back to the parsed JSON's `text` field if
@@ -148,19 +175,41 @@ export async function runChatAgent(args: RunChatAgentArgs): Promise<ChatAgentRes
     console.warn(
       `[chat-agent] empty text — synthesized fallback for nextField=${meta.nextField}`,
     );
+    // ZEN-317: an empty answer is an invalid extraction too — it is how a
+    // model that has stopped honouring the response schema presents itself.
+    void logEvent(args.draftId ?? HEALTH_LOG_ID, "llm.extraction.invalid", {
+      agent: "chat",
+      model: stream.model,
+      ...(args.turnIdx !== undefined ? { turnIdx: args.turnIdx } : {}),
+      reason: "empty text field — synthesized a fallback question",
+      nextField: meta.nextField,
+      rawResponse: truncateForLog(rawResponse),
+    });
   }
 
   return {
     text: finalText,
     meta,
     diag: {
-      model: MODELS.chat,
-      latencyMs: Date.now() - t0,
-      chunks: chunkCount,
+      model: stream.model,
+      latencyMs: stream.latencyMs,
+      chunks: stream.chunks,
       textDeltaCount,
       rawResponse,
       fallbackUsed,
+      modelFallbackUsed: stream.fallbackUsed,
+      costCents: stream.costCents,
       requestMessages: messages,
     },
   };
+}
+
+/**
+ * Cap what we write into a log line. The ticket asks for the raw response on
+ * `llm.extraction.invalid`, but an 8000-token blob per event turns the session
+ * log into something nobody opens.
+ */
+function truncateForLog(s: string, max = 2000): string {
+  if (s.length <= max) return s;
+  return `${s.slice(0, max)}… [truncated, ${s.length} chars total]`;
 }

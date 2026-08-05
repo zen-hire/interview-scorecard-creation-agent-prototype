@@ -9,7 +9,13 @@ import { runPanelExtractor } from "./agents/panel-extractor.js";
 import { runFinalExtractor } from "./agents/final-extractor.js";
 import { logEvent } from "./lib/session-log.js";
 import { tryApplyChip } from "./lib/chip-applier.js";
-import { enforceTimeBudget } from "./lib/time-budget.js";
+import { enforceTimeBudget, BudgetEnforcementResult } from "./lib/time-budget.js";
+import {
+  asLlmCallError,
+  LlmErrorCode,
+  normalizeLlmError,
+  SseErrorAgent,
+} from "./lib/llm-errors.js";
 import { DraftState, PartialScorecard } from "./types.js";
 
 export type SseEvent =
@@ -22,7 +28,34 @@ export type SseEvent =
   // 5-10s generation runs. Next panel-meta clears the overlay.
   | { type: "panel-generating"; payload: { status: string } }
   | { type: "done" }
-  | { type: "error"; message: string };
+  | SseErrorEvent;
+
+/**
+ * ZEN-317 — the SSE `error` event, and a cross-repo contract.
+ *
+ * The position app relays our chat stream to the browser BYTE FOR BYTE
+ * (`interview-service-client.ts` `relayChat()`), so this shape is what its chat
+ * UI receives. Treat changes to it as a breaking API change, not a refactor.
+ *
+ * `message` keeps its old name and its old position so nothing that already
+ * renders it breaks — what changed is its CONTENT. It used to be the raw SDK
+ * string ("Chat agent failed: 400 status code (no body)"), which the recruiter
+ * read as "I did something wrong". It is now a plain-language sentence that is
+ * always safe to render verbatim: no HTTP status, no SDK wrapper text, no
+ * stack, no provider body. Those go to the session log only.
+ *
+ * The three new fields let the UI do something useful instead of just printing:
+ *   `code`      — switch on the failure class (stable machine string)
+ *   `retryable` — whether to offer a retry button at all
+ *   `agent`     — which of the three agents died
+ */
+export interface SseErrorEvent {
+  type: "error";
+  message: string;
+  code: LlmErrorCode;
+  retryable: boolean;
+  agent: SseErrorAgent;
+}
 
 // Fired immediately when Agent 1 finishes — carries the chip metadata so the
 // reply buttons can render as soon as the bot is done talking, without
@@ -42,6 +75,38 @@ export interface PanelMeta {
   isComplete: boolean;
 }
 
+/**
+ * ZEN-317 — log the time-budget clamp (AC6).
+ *
+ * `enforceTimeBudget()` already computes exactly the payload the ticket asks
+ * for; it was just being printed to the console and thrown away, so a scorecard
+ * that came back with a question silently deleted left no record of why. This
+ * only wires the existing `diag` into the session log — the enforcer's
+ * arithmetic is untouched.
+ */
+function logTimeBudget(
+  draftId: string,
+  budgetCheck: BudgetEnforcementResult,
+  ctx: { turnIdx: number; pass: "post-user" | "autofire" },
+): void {
+  if (!budgetCheck.diag.enforced) return;
+  const d = budgetCheck.diag;
+  console.log(
+    `[orchestrator] time-budget enforced (${ctx.pass} pass): ${d.initialSumSeconds}s → ${d.finalSumSeconds}s vs budget ${d.budgetSeconds}s (${d.shrinks} shrinks, ${d.droppedCount} dropped)`,
+  );
+  void logEvent(draftId, "timebudget.clamped", {
+    draftId,
+    turnIdx: ctx.turnIdx,
+    pass: ctx.pass,
+    budget: d.budgetSeconds,
+    initialSum: d.initialSumSeconds,
+    finalSum: d.finalSumSeconds,
+    shrinks: d.shrinks,
+    dropped: d.droppedCount,
+    droppedSummary: d.droppedSummary,
+  });
+}
+
 export async function runChatTurn(
   draftId: string,
   userMessage: string,
@@ -49,7 +114,17 @@ export async function runChatTurn(
 ): Promise<void> {
   const draft = draftStore.get(draftId);
   if (!draft) {
-    emit({ type: "error", message: `Draft not found: ${draftId}` });
+    // Not an agent failure, but the SSE error contract has no non-agent bucket
+    // — attribute it to the surface it happened on (the chat turn) and use the
+    // generic code. Not retryable: the same draft id will be missing next time.
+    emit({
+      type: "error",
+      message:
+        "We couldn't find this draft. Please start a new scorecard — nothing you've done since is lost.",
+      code: "unknown",
+      retryable: false,
+      agent: "chat",
+    });
     emit({ type: "done" });
     return;
   }
@@ -159,16 +234,27 @@ export async function runChatTurn(
         chatHistory: draftAfterUser.chatHistory,
         currentExtractedFields: draftAfterUser.extractedFields,
         lastManualEdit: draftAfterUser.lastManualEdit ?? null,
+        draftId,
+        turnIdx,
       });
     } catch (e) {
-      console.error("[orchestrator] panel extractor failed", e);
+      // ZEN-317: the chokepoint has already written the full
+      // `llm.call.failed` record (agent, model, status, provider body,
+      // latency). This line keeps the legacy `error` event for session-replay
+      // continuity, but no longer has to carry the diagnosis itself.
+      const n = asLlmCallError(e)?.normalized ??
+        normalizeLlmError(e, { agent: "panel", model: "unknown" });
+      console.error(`[orchestrator] panel extractor failed (${n.kind})`);
       void logEvent(draftId, "error", {
         turnIdx,
         stage: "agent3",
-        detail: e instanceof Error ? `${e.name}: ${e.message}` : String(e),
+        code: n.code,
+        detail: `${n.kind}: ${n.model}${n.status !== null ? ` status ${n.status}` : ""}`,
       });
       // Fall through — Agent 1 will run with stale state-recap. Bad turn,
-      // but better than no reply at all.
+      // but better than no reply at all. Deliberately NOT surfaced to the UI:
+      // the turn still produces a chat reply, so an error bubble here would
+      // claim a failure the recruiter can't see and can't act on.
     }
     if (panelResult) {
       console.log(
@@ -180,11 +266,7 @@ export async function runChatTurn(
       // totalTimeLimit on edits; clamp it here so the right panel always
       // shows a sum-of-durations within budget.
       const budgetCheck = enforceTimeBudget(panelResult.extractedFields);
-      if (budgetCheck.diag.enforced) {
-        console.log(
-          `[orchestrator] time-budget enforced (post-user pass): ${budgetCheck.diag.initialSumSeconds}s → ${budgetCheck.diag.finalSumSeconds}s vs budget ${budgetCheck.diag.budgetSeconds}s (${budgetCheck.diag.shrinks} shrinks, ${budgetCheck.diag.droppedCount} dropped)`,
-        );
-      }
+      logTimeBudget(draftId, budgetCheck, { turnIdx, pass: "post-user" });
       void logEvent(draftId, "agent3-response", {
         turnIdx,
         extractedFields: budgetCheck.fields,
@@ -230,41 +312,63 @@ export async function runChatTurn(
       stateRecap,
       chatHistory: draftAfterPanel.chatHistory,
       onDelta: (d) => emit({ type: "delta", delta: d }),
+      draftId,
+      turnIdx,
     });
   } catch (e) {
-    // The OpenAI SDK wraps the real error inside `.cause` (and sometimes
-    // `.cause.cause`) when it converts a fetch failure into the generic
-    // APIConnectionError "Connection error.". Surface the full chain so
-    // we can actually diagnose what's wrong (TLS handshake, DNS, 5xx
-    // body, etc.) instead of staring at the wrapper message.
-    function walkCauses(err: unknown): string {
-      const parts: string[] = [];
-      let cur: any = err;
-      let depth = 0;
-      while (cur && depth < 5) {
-        const name = (cur && cur.name) ?? "?";
-        const msg = (cur && cur.message) ?? String(cur);
-        const code = cur?.code ? ` code=${cur.code}` : "";
-        const status = cur?.status ? ` status=${cur.status}` : "";
-        const errno = cur?.errno ? ` errno=${cur.errno}` : "";
-        parts.push(`  [${depth}] ${name}: ${msg}${code}${status}${errno}`);
-        cur = cur?.cause;
-        depth++;
-      }
-      return parts.join("\n");
+    // ZEN-317. Two things happen here that did not before.
+    //
+    // 1. The error is NORMALIZED rather than stringified. The cause-chain walk
+    //    that used to be inlined in this block now lives in lib/llm-errors.ts
+    //    and runs for all three agents; the chokepoint has already written the
+    //    full `llm.call.failed` record with agent, model, status and provider
+    //    body. What reaches the recruiter is a plain sentence — never the SDK's
+    //    "400 status code (no body)", which taught them nothing and taught us
+    //    nothing either.
+    //
+    // 2. The user's message is ROLLED BACK. This turn is dead; without the
+    //    rollback the draft keeps a user message that never got a reply, and
+    //    the recruiter's retry appends the same text a SECOND time — so the
+    //    model sees it twice and the transcript shows it twice. Rolling it
+    //    back makes a failed turn a true no-op on chat history, which is what
+    //    "retry loses nothing" has to mean. Panel extraction from earlier in
+    //    this turn is deliberately KEPT: it is real information the recruiter
+    //    can see in the right panel, and re-running it on retry is harmless.
+    const n =
+      asLlmCallError(e)?.normalized ??
+      normalizeLlmError(e, { agent: "chat", model: "unknown" });
+    console.error(`[orchestrator] chat agent failed (${n.kind}) — turn rolled back`);
+    void logEvent(draftId, "error", {
+      turnIdx,
+      stage: "agent1",
+      code: n.code,
+      retryable: n.retryable,
+      detail: n.detail,
+    });
+
+    const rollback = draftStore.removeLastMessageIfMatches(draftId, {
+      role: "user",
+      content: userMessage,
+    });
+    if (!rollback.removed) {
+      // Not fatal, but worth knowing: it means something else appended to the
+      // history mid-turn, so a retry WILL duplicate the message.
+      console.warn(
+        "[orchestrator] could not roll back the failed turn's user message — history changed underneath us",
+      );
     }
-    const detail =
-      e instanceof Error
-        ? `${e.name}: ${e.message}\n--- cause chain ---\n${walkCauses(e)}\n--- stack ---\n${e.stack ?? ""}`
-        : String(e);
-    console.error("[orchestrator] chat agent failed:\n" + detail);
-    void logEvent(draftId, "error", { turnIdx, stage: "agent1", detail });
+    void logEvent(draftId, "error", {
+      turnIdx,
+      stage: "agent1-rollback",
+      userMessageRolledBack: rollback.removed,
+    });
+
     emit({
       type: "error",
-      message:
-        e instanceof Error
-          ? `Chat agent failed: ${e.message}`
-          : "Chat agent failed.",
+      message: n.userMessage,
+      code: n.code,
+      retryable: n.retryable,
+      agent: "chat",
     });
     emit({ type: "done" });
     return;
@@ -321,13 +425,21 @@ export async function runChatTurn(
         chatHistory: draftAfterAssistant.chatHistory,
         currentExtractedFields: draftAfterAssistant.extractedFields,
         lastManualEdit: draftAfterAssistant.lastManualEdit ?? null,
+        draftId,
+        turnIdx,
       });
     } catch (e) {
-      console.error("[orchestrator] auto-fire panel extractor failed", e);
+      // As above: the chokepoint owns the diagnosis; this keeps the legacy
+      // replay event. Still non-fatal — the chat reply already streamed.
+      const n =
+        asLlmCallError(e)?.normalized ??
+        normalizeLlmError(e, { agent: "panel", model: "unknown" });
+      console.error(`[orchestrator] auto-fire panel extractor failed (${n.kind})`);
       void logEvent(draftId, "error", {
         turnIdx,
         stage: "agent3-autofire",
-        detail: e instanceof Error ? `${e.name}: ${e.message}` : String(e),
+        code: n.code,
+        detail: `${n.kind}: ${n.model}${n.status !== null ? ` status ${n.status}` : ""}`,
       });
     }
     if (genResult) {
@@ -340,11 +452,7 @@ export async function runChatTurn(
       // Sonnet's INITIAL generation is the most common offender — it
       // picks 90+60 per default question regardless of budget.
       const budgetCheck = enforceTimeBudget(genResult.extractedFields);
-      if (budgetCheck.diag.enforced) {
-        console.log(
-          `[orchestrator] time-budget enforced (autofire): ${budgetCheck.diag.initialSumSeconds}s → ${budgetCheck.diag.finalSumSeconds}s vs budget ${budgetCheck.diag.budgetSeconds}s (${budgetCheck.diag.shrinks} shrinks, ${budgetCheck.diag.droppedCount} dropped)`,
-        );
-      }
+      logTimeBudget(draftId, budgetCheck, { turnIdx, pass: "autofire" });
       void logEvent(draftId, "agent3-response", {
         turnIdx,
         autofire: true,
@@ -440,10 +548,40 @@ export async function finalizeDraft(draftId: string) {
     chatTurnCount: draft.chatHistory.filter((m) => m.role === "user").length,
   });
 
-  const result = await runFinalExtractor({
-    chatHistory: draft.chatHistory,
-    panelEditedFields: draft.extractedFields,
-  });
+  // ZEN-317: the final extractor can now throw a normalized `LlmCallError`
+  // (gateway down, model rejected our request, draft over its cost cap). It
+  // could always throw in practice — but nothing caught it, and Express 4 does
+  // not catch async route errors, so a finalize failure left the request
+  // hanging with no response and no log line. Now it answers with the same
+  // structured code/retryable/message vocabulary the SSE stream uses.
+  let result: Awaited<ReturnType<typeof runFinalExtractor>>;
+  try {
+    result = await runFinalExtractor({
+      chatHistory: draft.chatHistory,
+      panelEditedFields: draft.extractedFields,
+      draftId,
+    });
+  } catch (e) {
+    const n =
+      asLlmCallError(e)?.normalized ??
+      normalizeLlmError(e, { agent: "final", model: "unknown" });
+    void logEvent(draftId, "finalize-response", {
+      ok: false,
+      code: n.code,
+      retryable: n.retryable,
+      detail: n.detail,
+    });
+    return {
+      ok: false as const,
+      // 402 would be more precise for the cost cap, but the client only
+      // distinguishes "worked / didn't"; the machine-readable answer is `code`.
+      status: 503,
+      errors: [n.userMessage],
+      code: n.code,
+      retryable: n.retryable,
+      agent: "final" as const,
+    };
+  }
 
   void logEvent(draftId, "finalize-response", {
     ok: result.ok,

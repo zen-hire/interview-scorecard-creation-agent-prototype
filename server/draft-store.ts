@@ -170,6 +170,55 @@ class DraftStore {
     this.flush();
     return draft;
   }
+
+  /**
+   * ZEN-317 — undo the last appended message, but only if it is the one the
+   * caller thinks it is.
+   *
+   * WHY: when a turn dies (the chat agent throws), the user's message has
+   * already been persisted but no assistant reply ever follows. Left alone,
+   * the draft holds a dangling user turn, and when the recruiter hits retry
+   * the same text is appended a SECOND time — so the model sees the message
+   * twice and the transcript shows it twice. Rolling the message back makes a
+   * failed turn a true no-op on chat history, which is what "retrying loses
+   * nothing" has to mean.
+   *
+   * The `expect` guard makes this safe against races: if anything else got
+   * appended in the meantime we leave the history alone rather than eating an
+   * unrelated message.
+   */
+  removeLastMessageIfMatches(
+    id: string,
+    expect: { role: "user" | "assistant"; content: string },
+  ): { removed: boolean; draft: DraftState | undefined } {
+    const draft = this.store.get(id);
+    if (!draft) return { removed: false, draft: undefined };
+    const last = draft.chatHistory[draft.chatHistory.length - 1];
+    if (!last || last.role !== expect.role || last.content !== expect.content) {
+      return { removed: false, draft };
+    }
+    draft.chatHistory.pop();
+    draft.updatedAt = new Date().toISOString();
+    this.flush();
+    return { removed: true, draft };
+  }
+
+  /**
+   * ZEN-317 — add one LLM call's estimated spend to the draft's running total,
+   * which `DRAFT_COST_CAP_CENTS` is checked against.
+   *
+   * `totalLlmCostCents` has existed on `DraftState` since the fork but was
+   * initialised to 0 and never touched. This is the only writer.
+   */
+  addLlmCost(id: string, cents: number): DraftState | undefined {
+    const draft = this.store.get(id);
+    if (!draft) return undefined;
+    if (!Number.isFinite(cents) || cents <= 0) return draft;
+    draft.totalLlmCostCents = (draft.totalLlmCostCents ?? 0) + cents;
+    draft.updatedAt = new Date().toISOString();
+    this.flush();
+    return draft;
+  }
 }
 
 // Dot-path setter — supports "name" and "requirements.workExperience".

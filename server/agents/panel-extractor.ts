@@ -3,7 +3,9 @@
 // emits an updated extractedFields snapshot. Also generates the full
 // question set on the "questions" trigger turn.
 
-import { gateway, MODELS, extractJsonObject } from "../lib/gateway.js";
+import { modelPlanFor, extractJsonObject } from "../lib/gateway.js";
+import { callLlmJson } from "../lib/llm-client.js";
+import { HEALTH_LOG_ID, logEvent } from "../lib/session-log.js";
 import { PANEL_SYSTEM_PROMPT } from "../prompts/panel-extractor.prompt.js";
 import { ChatMessage, ManualEdit, PartialScorecard } from "../types.js";
 
@@ -17,6 +19,9 @@ export interface PanelExtractorResult {
     latencyMs: number;
     rawResponse: string;
     parseOk: boolean;
+    /** ZEN-317: the primary model was rejected and the alternative answered. */
+    modelFallbackUsed?: boolean;
+    costCents?: number;
   };
 }
 
@@ -24,6 +29,9 @@ export interface RunPanelExtractorArgs {
   chatHistory: ChatMessage[];
   currentExtractedFields: PartialScorecard;
   lastManualEdit: ManualEdit | null;
+  /** ZEN-317 — billing/logging context. Optional for standalone smoke scripts. */
+  draftId?: string | null;
+  turnIdx?: number;
 }
 
 export async function runPanelExtractor(
@@ -35,33 +43,60 @@ export async function runPanelExtractor(
     lastManualEdit: args.lastManualEdit ?? null,
   });
 
-  const t0 = Date.now();
-  const res = await gateway.chat.completions.create({
-    model: MODELS.panel,
-    messages: [
-      { role: "system", content: PANEL_SYSTEM_PROMPT },
-      { role: "user", content: userPayload },
-    ],
-    temperature: 0.0,
-    // Generated questions with rubrics can push the JSON well past 4000
-    // tokens — give it ample room so the JSON closes cleanly.
-    max_tokens: 8000,
-    response_format: { type: "json_object" },
-  });
-  const latencyMs = Date.now() - t0;
+  // ZEN-317: routed through the LLM chokepoint (model choice, fallback on a
+  // request-shape rejection, cost accounting, failure logging). A thrown
+  // `LlmCallError` propagates to the orchestrator, which already treats a
+  // panel failure as non-fatal for the turn.
+  const res = await callLlmJson(
+    {
+      agent: "panel",
+      draftId: args.draftId ?? null,
+      ...(args.turnIdx !== undefined ? { turnIdx: args.turnIdx } : {}),
+    },
+    modelPlanFor("panel"),
+    {
+      messages: [
+        { role: "system", content: PANEL_SYSTEM_PROMPT },
+        { role: "user", content: userPayload },
+      ],
+      temperature: 0.0,
+      // Generated questions with rubrics can push the JSON well past 4000
+      // tokens — give it ample room so the JSON closes cleanly.
+      max_tokens: 8000,
+      response_format: { type: "json_object" },
+    },
+  );
+  const latencyMs = res.latencyMs;
+  const raw = res.content;
 
-  const raw = res.choices?.[0]?.message?.content ?? "";
   let parsed: PanelExtractorResult;
   try {
     parsed = extractJsonObject(raw) as PanelExtractorResult;
   } catch (e) {
+    // ZEN-317: previously a console.warn only. A model that starts emitting
+    // prose instead of JSON looks, from the UI, exactly like "the right panel
+    // stopped updating" — with nothing in the session log to say why.
     console.warn("[panel-extractor] failed to parse JSON, returning previous state", e);
+    void logEvent(args.draftId ?? HEALTH_LOG_ID, "llm.extraction.invalid", {
+      agent: "panel",
+      model: res.model,
+      ...(args.turnIdx !== undefined ? { turnIdx: args.turnIdx } : {}),
+      reason: e instanceof Error ? `${e.name}: ${e.message}` : String(e),
+      rawResponse: truncateForLog(raw),
+    });
     return {
       extractedFields: args.currentExtractedFields,
       completionPercentage: 0,
       isComplete: false,
       changedFields: [],
-      diag: { model: MODELS.panel, latencyMs, rawResponse: raw, parseOk: false },
+      diag: {
+        model: res.model,
+        latencyMs,
+        rawResponse: raw,
+        parseOk: false,
+        modelFallbackUsed: res.fallbackUsed,
+        costCents: res.costCents,
+      },
     };
   }
 
@@ -74,8 +109,21 @@ export async function runPanelExtractor(
     parsed.extractedFields ?? {},
   );
 
-  parsed.diag = { model: MODELS.panel, latencyMs, rawResponse: raw, parseOk: true };
+  parsed.diag = {
+    model: res.model,
+    latencyMs,
+    rawResponse: raw,
+    parseOk: true,
+    modelFallbackUsed: res.fallbackUsed,
+    costCents: res.costCents,
+  };
   return parsed;
+}
+
+/** See the twin in chat-agent.ts — keep log lines readable. */
+function truncateForLog(s: string, max = 2000): string {
+  if (s.length <= max) return s;
+  return `${s.slice(0, max)}… [truncated, ${s.length} chars total]`;
 }
 
 function mergePreserve(

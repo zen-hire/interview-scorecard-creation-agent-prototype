@@ -13,7 +13,14 @@ finalizeRouter.post("/", async (req, res) => {
   }
   const result = await finalizeDraft(draftId);
   if (!result.ok) {
-    res.status(result.status).json({ errors: result.errors });
+    // ZEN-317: an LLM-caused finalize failure carries the same
+    // code/retryable vocabulary as the SSE error event, so the client can tell
+    // "the AI is down, try again" from "this draft isn't complete yet". The
+    // validation branches (404/400/422) have no code — hence the `in` check.
+    res.status(result.status).json({
+      errors: result.errors,
+      ...("code" in result ? { code: result.code, retryable: result.retryable } : {}),
+    });
     return;
   }
   res.json({ positionId: result.positionId, finalJson: result.finalJson });

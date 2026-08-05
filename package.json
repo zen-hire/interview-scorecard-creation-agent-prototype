@@ -10,6 +10,8 @@
     "build:client": "vite build",
     "test": "tsx tests/run-all.ts",
     "test:schema": "tsx tests/schema-validator.test.ts",
+    "test:resilience": "tsx tests/llm-resilience.test.ts",
+    "test:failures": "tsx tests/failure-paths.test.ts",
     "test:scenarios": "tsx tests/canned-scenarios.test.ts",
     "logs": "tsx server/lib/logs-cli.ts",
     "logs:show": "tsx server/lib/logs-cli.ts"
