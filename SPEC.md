@@ -219,7 +219,7 @@ renders it. Making it visible and editable is decided and specified — not yet 
 
 ---
 
-## 6. Time budget ✅ (arithmetic 🔨)
+## 6. Time budget ✅
 
 The sum of `timeLimit + preparationTime` across every question must fit inside the
 recruiter's total. When the model overshoots, a deterministic clamp applies
@@ -227,8 +227,9 @@ recruiter's total. When the model overshoots, a deterministic clamp applies
 drop a question when everything is at floor. Never drop the demo question; drop
 speech before default.
 
-**Decided, not yet built:** preparation time **counts** toward the total. See §8.1
-for the divergence this creates with the ATS.
+**Built (ZEN-321):** preparation time **counts** toward the total — one exported
+definition (`totalDurationSeconds`) shared by the clamp, the prompt bands and the
+tests. See §8.1 for the divergence this creates with the ATS.
 
 ---
 
@@ -345,16 +346,27 @@ it was briefly an open question and is not one.
 These are places where this agent and the production ATS disagree. Each is recorded
 with numbers so integration is a decision rather than a discovery.
 
-### 8.1 Total time is computed differently 🔨
+### 8.1 Total time is computed differently ✅ *(agent side; ATS reconciliation is Phase B)*
 
-- **This agent:** `timeLimit + preparationTime`, summed.
-- **The ATS:** `timeLimit` only. Preparation time is not counted.
+- **This agent:** `timeLimit + preparationTime`, summed — one exported
+  definition, `totalDurationSeconds()` in `server/lib/time-budget.ts`
+  (ZEN-321). The deterministic budget clamp, the prompt's allocation bands and
+  the tests all use it; the server-supplied demo question (60+10 = 70 s) and
+  the speech block, when present, count like any other questions.
+- **The ATS:** `timeLimit` only. `calculateQuestionTimeLimit` /
+  `calculateTestTimeLimit` in `zenhire-api/src/app/shared/utils/helpers.ts`
+  never add preparation time.
 
-For the same test: **280 s here, 240 s there.**
+**The exact numbers, worked:** the ATS's own four speech questions are 60 s
+answer + 10 s preparation each → **280 s here, 240 s there** for the identical
+block. Every question diverges by exactly its `preparationTime`.
 
-**Decision: count preparation time**, because it reflects what the candidate actually
-spends. The ATS side must be reconciled at integration or the difference made
-explicit to the recruiter. Not yet done.
+**Decision (2026-08-04, reconfirmed 2026-08-06): count preparation time**,
+because it reflects what the candidate actually spends — accepted knowingly
+that fewer questions fit a given budget (a 5-minute test holds the demo plus
+one scenario question). The ATS side must be reconciled at integration
+(Phase B) or the difference made explicit to the recruiter — that half is
+deliberately not done here.
 
 ### 8.2 The save contract is narrower than this agent's output 🔨
 

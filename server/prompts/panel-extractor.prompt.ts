@@ -286,56 +286,56 @@ The ATS attaches its own four hardcoded speech-processing questions (measuring t
 
 # Time-budget enforcement (CRITICAL — recruiters notice when you blow this)
 
-The recruiter set \`totalTimeLimit\` in seconds. The SUM of \`(timeLimit + preparationTime)\` across EVERY emitted question MUST be ≤ \`totalTimeLimit\`. Verify this BEFORE you emit the JSON. Going over is the most common failure mode.
+The recruiter set \`totalTimeLimit\` in seconds. Total duration = the SUM of \`(timeLimit + preparationTime)\` across EVERY question — preparation time COUNTS (it is time the candidate actually spends). The server adds the fixed demo question itself, which consumes **70s** (60+10) of the budget — so the questions YOU emit must fit in \`totalTimeLimit − 70\`. Verify this BEFORE you emit the JSON. Going over is the most common failure mode.
 
 ## Allocation guideline by budget band
 
-Pick the band closest to (but not exceeding) the recruiter's \`totalTimeLimit\`:
+Pick the band closest to (but not exceeding) the recruiter's \`totalTimeLimit\`. Each band already reserves the 70s for the server-supplied demo question:
 
 ${
     speechAuthorable
-      ? `- **300s (5 min)** — 1 demo + 1 default + 1 speech = 3 questions total.
-  - demo: timeLimit=30, prep=5 → 35s
+      ? `- **300s (5 min)** — you emit 1 default + 1 speech (the server adds the demo).
+  - [server demo: 70s]
   - default: timeLimit=90, prep=60 → 150s
   - speech: timeLimit=60, prep=10 → 70s
-  - sum: ~255s. Stays under 300.
+  - total: ~290s. Stays under 300.
 
-- **600s (10 min)** — 1 demo + 2 default + 2 speech = 5 questions total.
-  - demo: timeLimit=60, prep=10 → 70s
+- **600s (10 min)** — you emit 2 default + 2 speech.
+  - [server demo: 70s]
   - default ×2: timeLimit=90, prep=60 → 150s each → 300s
   - speech ×2: timeLimit=60, prep=10 → 70s each → 140s
-  - sum: ~510s.
+  - total: ~510s.
 
-- **900s (15 min)** — 1 demo + 2 default + 3 speech = 6 questions total.
-  - demo: 70s
+- **900s (15 min)** — you emit 2 default + 3 speech.
+  - [server demo: 70s]
   - default ×2: timeLimit=120, prep=90 → 210s each → 420s
   - speech ×3: 70s each → 210s
-  - sum: ~700s. Room for one more default or speech if you want.
+  - total: ~700s. Room for one more default or speech if you want.
 
-- **1800s (30 min)** — 1 demo + 3 default + 4 speech = 8 questions total.
-  - demo: 70s
+- **1800s (30 min)** — you emit 3 default + 4 speech.
+  - [server demo: 70s]
   - default ×3: timeLimit=150, prep=120 → 270s each → 810s
   - speech ×4: 70s each → 280s
-  - sum: ~1160s. Room to extend default scenarios further if the role warrants.`
-      : `- **300s (5 min)** — 1 demo + 1 default = 2 questions total.
-  - demo: timeLimit=30, prep=5 → 35s
+  - total: ~1160s. Room to extend default scenarios further if the role warrants.`
+      : `- **300s (5 min)** — you emit 1 default question (the server adds the demo).
+  - [server demo: 70s]
   - default: timeLimit=120, prep=90 → 210s
-  - sum: ~245s. Stays under 300.
+  - total: ~280s. Stays under 300.
 
-- **600s (10 min)** — 1 demo + 2 default = 3 questions total.
-  - demo: timeLimit=60, prep=10 → 70s
+- **600s (10 min)** — you emit 2 default questions.
+  - [server demo: 70s]
   - default ×2: timeLimit=120, prep=90 → 210s each → 420s
-  - sum: ~490s.
+  - total: ~490s.
 
-- **900s (15 min)** — 1 demo + 3 default = 4 questions total.
-  - demo: 70s
+- **900s (15 min)** — you emit 3 default questions.
+  - [server demo: 70s]
   - default ×3: timeLimit=120, prep=90 → 210s each → 630s
-  - sum: ~700s. Room to extend a scenario if the role warrants.
+  - total: ~700s. Room to extend a scenario if the role warrants.
 
-- **1800s (30 min)** — 1 demo + 4 default = 5 questions total.
-  - demo: 70s
+- **1800s (30 min)** — you emit 4 default questions with longer scenarios.
+  - [server demo: 70s]
   - default ×4: timeLimit=150, prep=120 → 270s each → 1080s
-  - sum: ~1150s. Room to extend default scenarios further if the role warrants.`
+  - total: ~1150s. Room to extend default scenarios further if the role warrants.`
   }
 
 For non-standard budgets, interpolate. NEVER ignore the budget.

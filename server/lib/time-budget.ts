@@ -133,12 +133,26 @@ export function enforceTimeBudget(
 
 // ---------- helpers ----------
 
-function sumDurations(qs: QuestionItem[]): number {
+/**
+ * ZEN-321 AC1 — THE definition of a question set's total duration:
+ * `timeLimit + preparationTime`, summed over every question (the fixed demo
+ * question and the speech block included, when present). Preparation time
+ * COUNTS because it is time the candidate actually spends — the 2026-08-04
+ * decision. Exported so every consumer (the enforcer below, tests, any
+ * display) shares one definition instead of re-deriving it.
+ *
+ * The ATS counts answer time only (`calculateQuestionTimeLimit` never adds
+ * preparation time) — the divergence is recorded with numbers in SPEC.md
+ * §8.1; Phase B reconciles the ATS side deliberately.
+ */
+export function totalDurationSeconds(qs: QuestionItem[]): number {
   return qs.reduce(
     (acc, q) => acc + (q.timeLimit ?? 0) + (q.preparationTime ?? 0),
     0,
   );
 }
+
+const sumDurations = totalDurationSeconds;
 
 // Returns the index of the longest question that still has shrink
 // headroom (above floor in at least one dimension), or -1 if every
