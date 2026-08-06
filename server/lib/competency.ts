@@ -191,6 +191,180 @@ export function competencyKeysOf(competencies: unknown): string[] {
   return keys;
 }
 
+// ---------------------------------------------------------------------------
+// ZEN-322 (restore) — the inherited SNAPSHOT, and why it sits beside the anchor
+// ---------------------------------------------------------------------------
+//
+// `inheritedCompetencyKeys` answers "is this name allowed?" — and nothing else.
+// It holds lowercased keys, so it cannot answer the two questions the RESTORE
+// case asks:
+//
+//   1. "What is this competency actually CALLED?" — the anchor knows
+//      `"system design"`, the recruiter is owed `"System Design"`.
+//   2. "What was it?" — once the recruiter removes a competency, its `id`,
+//      `description`, `category` and `source` leave the draft with it. Put it
+//      back from the name alone and it comes back hollow: no catalog id, so the
+//      link to the position is gone, and no description, so the question-writer
+//      falls back to the bare name (Step 1b) for a competency that HAD a
+//      company-specific definition a moment ago.
+//
+// So the draft also keeps a SNAPSHOT of the competency records themselves. It is
+// a lookup table, never a membership test: `constrainCompetencySet` still asks
+// the anchor and only the anchor. Same writers as the anchor (seed time, plus a
+// recruiter's manual panel edit), never a model — which is the property that
+// makes either of them worth having.
+
+/**
+ * Upsert `incoming` into the inherited snapshot, keeping each name's original
+ * position and never removing anything.
+ *
+ * Refreshing in place matters: a recruiter who rewords a description and later
+ * removes-then-restores that competency should get back what they last saw, not
+ * what the position originally sent. Never removing is the same rule the anchor
+ * follows — a competency the recruiter removed must stay restorable.
+ */
+export function mergeInheritedSnapshot(
+  prev: CompetencyItem[] | undefined,
+  incoming: unknown,
+): CompetencyItem[] {
+  const out = [...(prev ?? [])];
+  const indexByKey = new Map<string, number>();
+  out.forEach((c, i) => {
+    if (c && typeof c.name === "string") indexByKey.set(nameKey(c.name), i);
+  });
+  for (const c of normalizeCompetencies(incoming)) {
+    const k = nameKey(c.name);
+    const at = indexByKey.get(k);
+    if (at === undefined) {
+      indexByKey.set(k, out.length);
+      out.push(c);
+    } else {
+      out[at] = c;
+    }
+  }
+  return out;
+}
+
+/**
+ * The inherited set as RECORDS, in the anchor's order — what the panel agent is
+ * allowed to carry, resolved to real names.
+ *
+ * `undefined` when there is no anchor (an unseeded draft has nothing to inherit,
+ * and the caller must not present an empty list as if it were a rule).
+ *
+ * Live competencies win over the snapshot: they are the freshest spelling of a
+ * name that is currently on the scorecard. The snapshot answers only for the
+ * ones that are not — i.e. exactly the removed-and-restorable population.
+ *
+ * A key with no record on either side falls back to the key itself. That happens
+ * only for a draft persisted before the snapshot existed; a lowercase name is a
+ * cosmetic wobble, whereas dropping the key would silently narrow what the
+ * recruiter is allowed to restore.
+ */
+export function resolveInheritedSet(
+  keys: string[] | undefined,
+  snapshot: CompetencyItem[] | undefined,
+  live: CompetencyItem[] | undefined,
+): CompetencyItem[] | undefined {
+  if (keys === undefined) return undefined;
+  const byKey = new Map<string, CompetencyItem>();
+  for (const c of snapshot ?? []) {
+    if (c && typeof c.name === "string") byKey.set(nameKey(c.name), c);
+  }
+  for (const c of live ?? []) {
+    if (c && typeof c.name === "string") byKey.set(nameKey(c.name), c);
+  }
+  return keys.map(
+    (k) => byKey.get(k) ?? { name: k, importance: 3, willBeScoredByAi: true },
+  );
+}
+
+export interface RestoreResult {
+  competencies: CompetencyItem[] | undefined;
+  /** The names that came back, for the log line. */
+  restored: string[];
+  changed: boolean;
+}
+
+/**
+ * ZEN-322 (restore) — give a competency its identity back when the recruiter
+ * asks for one they had removed.
+ *
+ * A restore is the ONE case where the model legitimately emits a competency it
+ * cannot see: it is not in `currentExtractedFields.competencies` any more, so
+ * the model has no `id`, no `category` and no `description` for it and can only
+ * send the name. Two things go wrong if that is taken at face value:
+ *
+ *   - the competency comes back HOLLOW — no catalog id (the link to the position
+ *     is gone), no category (so no classification, so it is no longer the kind of
+ *     thing it was), no description (so the question-writer works from the bare
+ *     name for something that had a company-specific definition);
+ *   - or, worse, the model helpfully fills the gap and the FABRICATION sticks.
+ *     "Never fabricate an id" is a prompt line, and prompt lines drift.
+ *
+ * So identity is taken from the server's snapshot, not from the model, for any
+ * competency that is being brought back rather than carried forward. Weight
+ * (`importance`, `willBeScoredByAi`) stays with the model — a recruiter may
+ * legitimately restore something at a different weight — and so does a
+ * description the model actually supplied.
+ *
+ * Membership is NOT decided here. A name that is not inherited is passed through
+ * untouched for `constrainCompetencySet` to reject; this function only ever adds
+ * back what the position already knew.
+ */
+export function restoreInheritedIdentity(
+  current: CompetencyItem[] | undefined,
+  next: CompetencyItem[] | undefined,
+  inherited: CompetencyItem[] | undefined,
+): RestoreResult {
+  if (!Array.isArray(next) || !Array.isArray(inherited) || inherited.length === 0) {
+    return { competencies: next, restored: [], changed: false };
+  }
+
+  const liveKeys = new Set<string>();
+  for (const c of current ?? []) {
+    if (c && typeof c.name === "string") liveKeys.add(nameKey(c.name));
+  }
+  const inheritedByKey = new Map<string, CompetencyItem>();
+  for (const c of inherited) {
+    if (c && typeof c.name === "string") inheritedByKey.set(nameKey(c.name), c);
+  }
+
+  const restored: string[] = [];
+  const out = next.map((c) => {
+    if (!c || typeof c.name !== "string") return c;
+    const key = nameKey(c.name);
+    // Already on the scorecard — this is a carry-forward, not a restore, and
+    // reconcileCompetencies has already dealt with it.
+    if (liveKeys.has(key)) return c;
+    const from = inheritedByKey.get(key);
+    if (from === undefined) return c;
+
+    restored.push(from.name);
+    const merged: CompetencyItem = { ...c, name: from.name };
+
+    if (from.id !== undefined) merged.id = from.id;
+    else delete merged.id;
+    if (from.source !== undefined) merged.source = from.source;
+    else delete merged.source;
+    if (from.category !== undefined) {
+      merged.category = from.category;
+      merged.classification = classificationFor(from.category);
+    } else {
+      delete merged.category;
+      delete merged.classification;
+    }
+    const description = normalizeDescription(c.description) ?? from.description;
+    if (description !== undefined) merged.description = description;
+    else delete merged.description;
+
+    return merged;
+  });
+
+  const changed = restored.length > 0;
+  return { competencies: changed ? out : next, restored, changed };
+}
+
 /** One competency the model added that the scorecard is not allowed to carry. */
 export interface RejectedCompetency {
   name: string;
@@ -426,9 +600,18 @@ export function reconcileCompetencies(
   return next.map((c) => {
     if (!c || typeof c.name !== "string") return c;
     const before = prevByName.get(nameKey(c.name));
-    const category = coerceCategory(c.category) ?? before?.category;
-    const id = c.id ?? before?.id;
-    const source = coerceSource(c.source) ?? before?.source;
+    // Provenance is the SERVER'S to state, so what we already know WINS over
+    // what the model echoed — it used to be the other way round (`c.id ?? …`),
+    // which trusted the model's copy of a field the comment above says it has no
+    // business authoring. Harmless while every competency was already on the
+    // draft (the model was only echoing back what it was shown), but the restore
+    // case hands it a competency it has never seen an id for — and "never
+    // fabricate an id" is a prompt line, i.e. the kind of thing that drifts.
+    const id = before?.id ?? c.id;
+    const source = before?.source ?? coerceSource(c.source);
+    // `before.category` is coerced too, not trusted: it can come from a draft
+    // persisted before ZEN-330, where categories were "Soft" / "Hard" / "Value".
+    const category = coerceCategory(c.category) ?? coerceCategory(before?.category);
     const description = normalizeDescription(c.description);
 
     const out: CompetencyItem = { ...c };

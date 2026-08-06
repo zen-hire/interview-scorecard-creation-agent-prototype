@@ -30,10 +30,41 @@ export interface RunPanelExtractorArgs {
   chatHistory: ChatMessage[];
   currentExtractedFields: PartialScorecard;
   lastManualEdit: ManualEdit | null;
+  /**
+   * ZEN-322 (restore) — the names the scorecard is allowed to carry, shown to
+   * the model READ-ONLY. See `READ_ONLY_INHERITED_FIELD` for why it is shown at
+   * all and what stops it becoming a write path.
+   *
+   * `null` / omitted on an unseeded draft, which has no position behind it and
+   * therefore no inherited set to be definitive about.
+   */
+  inheritedCompetencyNames?: string[] | null;
   /** ZEN-317 — billing/logging context. Optional for standalone smoke scripts. */
   draftId?: string | null;
   turnIdx?: number;
 }
+
+/**
+ * ZEN-322 (restore) — the payload key carrying the inherited names.
+ *
+ * WHY THE MODEL IS SHOWN THE SET AT ALL. The guard rejects names that were never
+ * inherited, but the anchor never SHRINKS — so a competency the position sent and
+ * the recruiter later removed is still allowed back. The model could not tell
+ * those two cases apart: both look like "a name that is not in
+ * `currentExtractedFields.competencies`". Told only "never add", it never tried,
+ * and a restore request did nothing at all. Given the list, restoring is a
+ * deliberate move against a known set instead of a guess.
+ *
+ * WHY IT IS STILL NOT A WRITE PATH. Showing is not writing. The anchor and its
+ * snapshot live on the draft and are written in exactly two places — seed time
+ * and a recruiter's PATCH — neither of which a model can reach. What the model
+ * returns goes through `draftStore.setExtractedFields`, which never touches
+ * either. The one loose end is the model ECHOING this key back inside
+ * `extractedFields`, where it would be persisted and then served to the position
+ * as if it were scorecard content; that is stripped below rather than argued
+ * about in the prompt.
+ */
+export const READ_ONLY_INHERITED_FIELD = "readOnlyInheritedCompetencyNames";
 
 export async function runPanelExtractor(
   args: RunPanelExtractorArgs,
@@ -60,6 +91,12 @@ export async function runPanelExtractor(
     chatHistory: args.chatHistory.map((m) => ({ role: m.role, content: m.content })),
     currentExtractedFields,
     lastManualEdit: args.lastManualEdit ?? null,
+    // Omitted entirely rather than sent as `null` on an unseeded draft: an empty
+    // or null "definitive list" reads as "nothing is allowed", which is the
+    // opposite of what an unseeded draft means.
+    ...(Array.isArray(args.inheritedCompetencyNames)
+      ? { [READ_ONLY_INHERITED_FIELD]: args.inheritedCompetencyNames }
+      : {}),
   });
 
   // ZEN-317: routed through the LLM chokepoint (model choice, fallback on a
@@ -120,6 +157,15 @@ export async function runPanelExtractor(
         costCents: res.costCents,
       },
     };
+  }
+
+  // The read-only list is INPUT, not scorecard content. A model that echoes it
+  // back inside `extractedFields` would have it merged in, persisted, and handed
+  // to the final extractor and the position as if it were a field of the
+  // scorecard. Dropped here, before the merge, so it cannot become one — the
+  // prompt says not to echo it, and this is what makes that true.
+  if (parsed?.extractedFields && typeof parsed.extractedFields === "object") {
+    delete (parsed.extractedFields as Record<string, unknown>)[READ_ONLY_INHERITED_FIELD];
   }
 
   // Conservation: never drop fields the model didn't re-emit. Shallow

@@ -66,7 +66,15 @@ export type SessionEventType =
    * inherited rather than authored, an invented name is a defect signal (the
    * prompt drifted, or the guard was bypassed), not routine noise.
    */
-  | "competency.invented";
+  | "competency.invented"
+  /**
+   * info — a competency that was inherited, later removed, and has now been put
+   * back. The counterpart to `competency.invented`: both are the model emitting
+   * a competency that is not currently on the scorecard, and the pair of events
+   * is what tells them apart in a replay — one was in the inherited set and one
+   * never was.
+   */
+  | "competency.restored";
 
 /**
  * Synthetic draft id for events that belong to no draft — today only the

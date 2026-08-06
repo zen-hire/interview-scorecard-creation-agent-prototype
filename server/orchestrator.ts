@@ -16,6 +16,7 @@ import {
   normalizeLlmError,
   SseErrorAgent,
 } from "./lib/llm-errors.js";
+import { resolveInheritedSet } from "./lib/competency.js";
 import { DraftState, PartialScorecard } from "./types.js";
 
 export type SseEvent =
@@ -105,6 +106,24 @@ function logTimeBudget(
     dropped: d.droppedCount,
     droppedSummary: d.droppedSummary,
   });
+}
+
+/**
+ * ZEN-322 (restore) — the read-only inherited names handed to the panel agent.
+ *
+ * Resolved fresh on each pass rather than cached, because the recruiter can add
+ * a competency by hand mid-turn and the anchor learns it immediately; a stale
+ * list would tell the model that the recruiter's own addition is not allowed.
+ *
+ * `null` for an unseeded draft — no position, so nothing to be definitive about.
+ */
+function inheritedNamesFor(draft: DraftState): string[] | null {
+  const resolved = resolveInheritedSet(
+    draft.inheritedCompetencyKeys,
+    draft.inheritedCompetencies,
+    draft.extractedFields.competencies,
+  );
+  return resolved ? resolved.map((c) => c.name) : null;
 }
 
 export async function runChatTurn(
@@ -234,6 +253,7 @@ export async function runChatTurn(
         chatHistory: draftAfterUser.chatHistory,
         currentExtractedFields: draftAfterUser.extractedFields,
         lastManualEdit: draftAfterUser.lastManualEdit ?? null,
+        inheritedCompetencyNames: inheritedNamesFor(draftAfterUser),
         draftId,
         turnIdx,
       });
@@ -445,6 +465,7 @@ export async function runChatTurn(
         chatHistory: draftAfterAssistant.chatHistory,
         currentExtractedFields: draftAfterAssistant.extractedFields,
         lastManualEdit: draftAfterAssistant.lastManualEdit ?? null,
+        inheritedCompetencyNames: inheritedNamesFor(draftAfterAssistant),
         draftId,
         turnIdx,
       });

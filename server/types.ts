@@ -251,6 +251,23 @@ export interface DraftState {
    * legitimate; a model adding one is not.
    */
   inheritedCompetencyKeys?: string[];
+  /**
+   * ZEN-322 (restore) — the inherited competency RECORDS, parallel to
+   * `inheritedCompetencyKeys` and written by exactly the same two places (seed
+   * time, and a recruiter's manual panel edit). Never written by a model.
+   *
+   * The anchor above holds lowercased KEYS, because all it has to answer is "is
+   * this name allowed?". That is not enough for the two things a RESTORE needs:
+   * the competency's real spelling ("System Design", not "system design"), and
+   * what it WAS — its `id`, `description`, `category` and `source` leave the
+   * draft when the recruiter removes it, so putting it back from the name alone
+   * returns a hollow competency with no link to the position.
+   *
+   * Membership is still the anchor's job and only the anchor's job; this is a
+   * lookup table. Absent on drafts persisted before it existed and on unseeded
+   * drafts — both degrade to "restore by name only", never to an error.
+   */
+  inheritedCompetencies?: CompetencyItem[];
   lastManualEdit?: ManualEdit;
   // How the recruiter wants to build the scorecard. "quick" = generate the
   // full draft and let them tweak; "guided" = the agent walks them through

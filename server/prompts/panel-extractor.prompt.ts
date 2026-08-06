@@ -48,6 +48,51 @@
 // is the whole argument. The data was already arriving in
 // `currentExtractedFields.competencies` — but data arriving is not the same as
 // the model being told to use it, which is what Step 1b is for.
+//
+// ---------------------------------------------------------------------------
+// ZEN-322 (restore) — why "never add" was WRONG, and what replaced it.
+//
+// This prompt briefly said: "You may NOT add a competency to this list. Ever."
+// That was stricter than the guard it was supposed to protect, and it broke a
+// legitimate flow.
+//
+// The guard rejects names the POSITION NEVER SENT. But the anchor it checks
+// against never shrinks: a competency the position sent and the recruiter later
+// removed is still in it, and would be accepted straight back. So the prompt
+// forbade something the server permits — and the recruiter, having removed
+// "System Design" and then asked for it back, watched nothing happen. The guard
+// never even fired; the model simply never tried.
+//
+// Two changes, and the second is what makes the first safe:
+//   1. The rule now names the real line — INVENT (a name the position never
+//      sent, still forbidden) vs RESTORE (a name it did send, allowed). Undo is
+//      not invention.
+//   2. The model is shown the inherited set READ-ONLY, as
+//      `readOnlyInheritedCompetencyNames`. Without it the two cases are
+//      indistinguishable from where the model sits — both look like "a name that
+//      is not in currentExtractedFields.competencies" — so restoring would be
+//      guesswork against an invisible rule. Showing is not writing: the anchor
+//      and its snapshot are written only at seed time and by the recruiter's own
+//      PATCH, and an echo of the field back inside `extractedFields` is stripped
+//      in `panel-extractor.ts`. See READ_ONLY_INHERITED_FIELD there.
+//
+// The chat agent separately claiming "System Design is back in the mix" when
+// nothing had changed is ZEN-331, and is not fixed here.
+//
+// ---------------------------------------------------------------------------
+// ZEN-322 (demo group) — why the demo question may not measure a hard skill.
+//
+// The demo bullet used to read "prefer the Language trio if present … otherwise
+// the most general SOFT SKILL". Removing the English-trio half (correct, AC6)
+// took the soft-skill constraint out with it, and a warm-up "tell us about
+// yourself" started reporting that it measured Node.js. It measures no such
+// thing — a general opener evidences nothing technical, and mapping it to a hard
+// skill puts a score on a competency the answer never touched.
+//
+// The constraint is back, in prompt form only. It is NOT enforced in code, on
+// purpose: the product owner's position is that the demo question should measure
+// nothing at all, which is ZEN-319's call to make (hardcode the demo question).
+// A code guard here would pre-empt that decision.
 // ---------------------------------------------------------------------------
 
 export const PANEL_SYSTEM_PROMPT = `You are a background extraction agent for an interview scorecard wizard. After each conversation turn, you read the conversation so far and emit an UPDATED extractedFields object for the recruiter's right-panel view. Your output is a rolling snapshot — Agent 2 (the final extractor) will do a fresh canonical pass at submission time, so you do not need to be perfect.
@@ -57,6 +102,7 @@ export const PANEL_SYSTEM_PROMPT = `You are a background extraction agent for an
 - \`chatHistory\`: full conversation so far.
 - \`currentExtractedFields\`: the previous turn's extracted snapshot. Use it as a baseline.
 - \`lastManualEdit\`: if present, the recruiter manually edited a field via the right panel. Treat as authoritative — never overwrite a manually-edited field unless the conversation has CHANGED it since the edit timestamp.
+- \`readOnlyInheritedCompetencyNames\`: **READ-ONLY. The definitive list of competency names this scorecard is allowed to carry** — what the position sent, plus anything the recruiter has added by hand in the right panel. It is the server's own record of the scorecard, and you cannot change it: it is not part of \`extractedFields\`, adding a name to it does nothing, and you must NEVER echo it back inside \`extractedFields\`. Any competency you emit whose name is not on this list is deleted by the server before the recruiter sees it. It can be LONGER than \`currentExtractedFields.competencies\` — a name that is on the list but not in the current competencies is one the recruiter removed earlier, and it is the one thing you are allowed to bring back. When the field is absent altogether (a draft with no position behind it), treat \`currentExtractedFields.competencies\` as the set instead.
 
 # Output (single JSON object — no prose, no code fences)
 
@@ -134,9 +180,13 @@ When the chat agent's most recent message had \`nextField: "questions"\`, you ar
 - Carry every field through untouched: \`id\`, \`name\`, \`description\`, \`category\`, \`classification\`, \`source\`, \`importance\`, \`willBeScoredByAi\`.
 - NEVER fabricate an \`id\`. Ids identify catalog rows you cannot see. If a competency has no id, leave it absent — an invented one like "md_comm_001" is worse than none, because it looks real.
 - \`source\` is ONLY ever "match" or "create". There is no third value. If you are unsure, omit the field.
-- **You may NOT add a competency to this list. Ever.** Not to fill a gap, not because the list looks short, not because the recruiter asked you to in chat. The server rejects any name that did not come from the position, so an addition you make here is deleted before the recruiter sees it — they would simply watch nothing happen.
-- If the recruiter asks in conversation to ADD a competency, do NOT add it to the array. Leave \`competencies\` untouched and let the chat agent tell them competencies are managed on the position, or edited directly in the right-hand panel.
+- **You may not INVENT a competency — but you MAY RESTORE one.** These are different moves and the server treats them differently. \`readOnlyInheritedCompetencyNames\` is what tells them apart:
+  - **INVENT** = a name that is NOT on \`readOnlyInheritedCompetencyNames\`. Never do this. Not to fill a gap, not because the list looks short, not because the recruiter asked you to in chat. The server rejects any name that did not come from the position, so an addition you make here is deleted before the recruiter sees it — they would simply watch nothing happen.
+  - **RESTORE** = a name that IS on \`readOnlyInheritedCompetencyNames\` but is missing from \`currentExtractedFields.competencies\`, because the recruiter had it removed earlier and now wants it back. This is ALLOWED and expected — removing and restoring is undo, not invention. Do it when they ask, spell the name exactly as the read-only list spells it, and re-map it onto the questions it belongs on.
+  - When you restore one, emit just its \`name\` (plus \`importance\` and \`willBeScoredByAi\`). Do NOT reconstruct its \`id\`, \`category\`, \`classification\`, \`source\` or \`description\` from memory — you have not seen them for several turns. The server holds the position's own record of that competency and puts them back for you; anything you guess there is wrong and is overwritten.
+- If the recruiter asks for a competency the position never sent — one that is NOT on \`readOnlyInheritedCompetencyNames\` at all — do NOT add it. Leave \`competencies\` untouched and let the chat agent tell them competencies are managed on the position, or edited directly in the right-hand panel.
 - You MAY re-weight (\`importance\`) or reword a \`description\` when the recruiter explicitly asks. Those are edits to an existing competency, not additions to the set.
+- Removing a competency the recruiter asks you to remove is fine, and so is putting it back later — the two are the same reversible move.
 
 ## Step 1b — READ each competency's \`description\` before you write anything
 
@@ -164,7 +214,9 @@ Rules:
 - category: "general"
 - timeLimit: 60, preparationTime: 10, importance: 5 (shrink per the time-budget rules below if needed)
 - group: "demo", isSpeechProcessing: false
-- competenciesMeasured: the most general competency in \`competencies\` — the one a warm-up answer genuinely says something about.
+- competenciesMeasured: exactly ONE **general / soft** competency from \`competencies\` — the most general one a warm-up answer genuinely says something about (Communication, Adaptability, Customer Focus…).
+  - ⚠️ **NEVER a hard or technical skill.** "Tell us something about yourself" evidences nothing about Node.js, PostgreSQL or React, and mapping it to one puts a score on a competency the answer never touched. Where \`classification\` is present, \`"hard"\` disqualifies a competency from the demo question outright.
+  - If the set contains no general/soft competency at all, emit an EMPTY \`competenciesMeasured\` array. Measuring nothing is honest; measuring the wrong thing is not.
 
 ### Default group (2-3 questions)
 

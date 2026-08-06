@@ -13,6 +13,8 @@ const cmds: { name: string; args: string[] }[] = [
   { name: "failure paths: chat SSE + health probe", args: ["tests/failure-paths.test.ts"] },
   // ZEN-322 / ZEN-327 — stubbed gateway, no network, no spend.
   { name: "competency inheritance: seam, guard, no-seed path", args: ["tests/competency-inheritance.test.ts"] },
+  // ZEN-322 (restore) — remove-then-restore is undo, not invention. Stubbed too.
+  { name: "competency restore: undo vs invention, demo-question constraint", args: ["tests/competency-restore.test.ts"] },
   // ---- everything below here spends real money ----
   { name: "canned scenarios (LLM)", args: ["tests/canned-scenarios.test.ts"] },
 ];

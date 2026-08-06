@@ -10,7 +10,9 @@ import {
   competencyKeysOf,
   constrainCompetencySet,
   constrainToInheritedSet,
+  mergeInheritedSnapshot,
   normalizeCompetencies,
+  restoreInheritedIdentity,
 } from "./lib/competency.js";
 import { logEvent } from "./lib/session-log.js";
 
@@ -128,7 +130,18 @@ class DraftStore {
       // what the position sent. `undefined` on an unseeded draft (nothing to
       // inherit); `[]` on a seeded draft that arrived empty, which is what makes
       // the refusal stick on every later turn. See DraftState.inheritedCompetencyKeys.
-      ...(seed ? { inheritedCompetencyKeys: competencyKeysOf(extractedFields.competencies) } : {}),
+      ...(seed
+        ? {
+            inheritedCompetencyKeys: competencyKeysOf(extractedFields.competencies),
+            // The records behind those keys, so a competency the recruiter
+            // removes can be restored as itself — same id, same definition —
+            // rather than as a bare name. See DraftState.inheritedCompetencies.
+            inheritedCompetencies: mergeInheritedSnapshot(
+              undefined,
+              extractedFields.competencies,
+            ),
+          }
+        : {}),
       flowMode: seed?.flowMode ?? "quick",
       createdAt: now,
       updatedAt: now,
@@ -173,10 +186,41 @@ class DraftStore {
    *   2. every question's mappings are held to the resulting set.
    * Running only (2) — which is what shipped first — proves nothing, because the
    * model authors both sides and they agree with each other.
+   *
+   * A restore step runs BEFORE both (step 0). It is not a third guard: it admits
+   * nothing, it only re-attaches server-held identity to names the anchor was
+   * always going to allow.
    */
   setExtractedFields(id: string, fields: PartialPosition): DraftState | undefined {
     const draft = this.store.get(id);
     if (!draft) return undefined;
+
+    // 0. RESTORE. A competency the recruiter removed earlier and has now asked
+    //    back arrives from the model with nothing but a name — it left the
+    //    draft, so the model has not seen its id or its definition for several
+    //    turns. Put those back from the server's own snapshot BEFORE the guards
+    //    run, so what the guard then admits is the real competency rather than a
+    //    hollow namesake (and so a fabricated id never gets the chance to stick).
+    //
+    //    This is not a hole in the guard: it only ever fills in names the
+    //    position already sent. Anything else still falls through to step 1 and
+    //    is rejected there.
+    if (fields.competencies !== undefined) {
+      const restore = restoreInheritedIdentity(
+        draft.extractedFields.competencies,
+        fields.competencies,
+        draft.inheritedCompetencies,
+      );
+      if (restore.changed) {
+        fields = { ...fields, competencies: restore.competencies };
+        for (const name of restore.restored) {
+          console.log(
+            `[draft-store] competency "${name}" was inherited and is being restored — identity taken from the position, not the model`,
+          );
+          void logEvent(id, "competency.restored", { draftId: id, name });
+        }
+      }
+    }
 
     // 1. The SET. Anchored to something no model can write.
     if (fields.competencies !== undefined) {
@@ -258,6 +302,15 @@ class DraftStore {
       const merged = new Set(draft.inheritedCompetencyKeys);
       for (const k of competencyKeysOf(draft.extractedFields.competencies)) merged.add(k);
       draft.inheritedCompetencyKeys = Array.from(merged);
+      // Keep the records in step with the keys — same rule, one level down: a
+      // human's add joins the set, and nothing is ever removed from it, so a
+      // competency the recruiter adds and later deletes stays restorable as
+      // itself. Refreshes existing entries too, so a reworded description is
+      // what comes back, not the original.
+      draft.inheritedCompetencies = mergeInheritedSnapshot(
+        draft.inheritedCompetencies,
+        draft.extractedFields.competencies,
+      );
     }
     draft.lastManualEdit = {
       field,
