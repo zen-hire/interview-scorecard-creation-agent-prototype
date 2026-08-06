@@ -118,12 +118,41 @@ The agent asks **four** things, then generates everything else in one pass:
 4. **Total time** — the budget the questions must fit inside
 
 Then a **trigger turn**: the bot announces it is drafting, and Agent 3 emits
-competencies, questions, and the mapping between them in a single pass.
+the questions and the mapping in a single pass.
 
-**The recruiter is never asked to pick competencies.** That is the core product
-decision — see §7.1.
+**Who chooses the competencies depends on where the draft entered** (ZEN-368,
+per the epic's §13 decision — `job data → the recruiter → (never) AI guesses`):
 
-### 4.1 Flow modes ✅
+- **Position entry (Flow B):** inherited from the position. No ask step — the
+  job data already decided.
+- **Test-library entry (Flow A):** there is no job data, so after the four
+  basics the agent **asks** and the recruiter **picks** from the company's
+  competency library (or creates a new entry). The agent never proposes: the
+  ask turn carries no chips, and the picker renders only the library.
+- **Bare drafts** (this repo's smoke tests): no ask step; generation warns
+  (ZEN-322 AC5).
+
+### 4.1 The Flow A ask step and the no-match rule ✅ *(mechanism provisional)*
+
+The test-library create payload carries the company's **competency catalog**
+(names + descriptions + categories) across the seam. The draft starts
+**anchored to the empty set** — the model may never author the list; the
+recruiter's pick (a manual PATCH of `competencies`) is what the anchor learns
+(`flowA.competencies.picked`), and generation refuses while it is empty.
+
+When the recruiter asks in chat for a competency the library does not have,
+the chat agent — reading the catalog from its state note — offers the **2-3
+closest existing entries** as chips, each explained in a short phrase from its
+description, plus a final chip of the pinned shape `Create "<term>"`. The
+position app intercepts that chip and opens its create modal (name + category
++ **required** description); the created entry joins the library for good.
+
+> ⚠️ **Provisional** (product owner, 2026-08-06): approved with an explicit
+> note that it may be reworked. The AI-assisted "fill these fields for me"
+> inside the create modal is deliberately NOT built — how much context that
+> generation call receives is an open decision (ZEN-368 AC5b); see §9.
+
+### 4.2 Flow modes ✅
 
 `flowMode` is `quick` (default) or `guided`. Guided walks the recruiter through
 reviewing competencies → questions → mapping step by step. Quick generates
@@ -208,15 +237,25 @@ for the divergence this creates with the ATS.
 Each of these was decided deliberately. The reason is recorded so it can be argued
 with rather than merely obeyed.
 
-### 7.1 The recruiter does not choose competencies ✅
+### 7.1 The AI never chooses competencies — who does depends on the entry ✅
 
-**Why:** knowing which question measures which competency is expert work. Recruiters
-are not psychologists, and this is precisely why ZenHire builds these tests for
-customers today. The bet is that the judgement transfers better to an AI we can train
-and correct than to individual recruiters.
+**Revised 2026-08-06** (the epic's §13 decision, from the product owner's
+superior). The original form of this decision — "the recruiter does not choose
+competencies, ever" — is superseded. What endures is the principle:
 
-Arguable, and argued. Recorded as intentional so it is not "fixed" by someone adding a
-competency picker.
+> **job data → the recruiter → (never) AI guesses.**
+
+- **From a position (Flow B):** the position's own competencies are inherited.
+  The recruiter prunes and re-weights; nobody re-picks from scratch.
+- **From the test library (Flow A):** there is no job data, so the recruiter
+  IS the source — they pick from the library (and can create; ZEN-368). Still
+  strictly better than a model guessing from a role string.
+- **Never** does the agent fall back to its own intuition for the set. What
+  remains expert work — and stays with the AI — is which QUESTION measures
+  which competency, and what to look for when scoring it.
+
+Recorded so neither half is "fixed" later: the picker is not a betrayal of the
+old decision, and the old decision must not be restored over the picker.
 
 ### 7.2 Competencies are inherited from the position ✅
 
@@ -356,6 +395,11 @@ synthetic ids are replaced by real ones.
   required per-test role may be the wrong model. Keep, drop, or repurpose is
   undecided. **Deferred by the product owner.** Do not make `role` load-bearing while
   it is open.
+- **How much context the competency-CREATION call receives** (ZEN-368 AC5b) — the
+  role, the competencies already on the test, the conversation, or some combination.
+  Asked of the product owner's superior 2026-08-06, unanswered. Until it lands, the
+  create modal is manual-only (no "fill with AI"), and creation goes through the
+  shared ATS creation service at integration (ZEN-362) — never a second generator.
 - **Deployment model.** Separate service, or folded into the main API? Undecided.
 - **Is the demo question editable** once it is fixed text? Recommendation is read-only
   for consistency across companies; not confirmed.
