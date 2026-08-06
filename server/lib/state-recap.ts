@@ -10,12 +10,13 @@ import {
 } from "./completion.js";
 import { SPEECH_PROCESSING_AUTHORABLE } from "./speech-processing.js";
 
-// ZEN-332 — the addQuestion sub-flow's group chips. With authoring off there
-// is no "Personality (open-ended)" chip: the speech-processing group is
-// system-supplied by the ATS and cannot receive authored questions.
+// ZEN-332/ZEN-319 — the addQuestion sub-flow's group chips. No "Personality"
+// chip while speech authoring is off (the group is system-supplied by the
+// ATS), and no "Demo" chip at all: the demo group holds exactly one fixed,
+// system-supplied warm-up question that can never receive authored ones.
 const ADD_QUESTION_GROUP_CHIPS = SPEECH_PROCESSING_AUTHORABLE
-  ? '["Demo (warm-up)", "Default (main scenario)", "Personality (open-ended)"]'
-  : '["Demo (warm-up)", "Default (main scenario)"]';
+  ? '["Default (main scenario)", "Personality (open-ended)"]'
+  : '["Default (main scenario)"]';
 
 function getByPath(obj: unknown, path: string): unknown {
   if (!obj || typeof obj !== "object") return undefined;

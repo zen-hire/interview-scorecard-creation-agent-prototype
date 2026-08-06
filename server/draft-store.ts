@@ -15,6 +15,7 @@ import {
   restoreInheritedIdentity,
 } from "./lib/competency.js";
 import { enforceSpeechAuthoringPolicy } from "./lib/speech-processing.js";
+import { enforceDemoQuestion } from "./lib/demo-question.js";
 import { logEvent } from "./lib/session-log.js";
 
 class DraftStore {
@@ -255,6 +256,20 @@ class DraftStore {
       if (speech.removed.length > 0) {
         fields = { ...fields, questions: speech.questions };
       }
+    }
+
+    // ZEN-319 AC1/AC3 — exactly one demo question, always the fixed
+    // platform-familiarisation text, whatever the model wrote. Runs after the
+    // speech policy (both prune the question set; demo insertion should see
+    // the final set) and, like it, guarantees what the prompt merely asks.
+    if (fields.questions !== undefined) {
+      const demo = enforceDemoQuestion(fields.questions);
+      for (const text of demo.replaced) {
+        console.log(
+          `[draft-store] AI-authored demo question ("${text.slice(0, 60)}") replaced with the fixed platform-familiarisation text`,
+        );
+      }
+      if (demo.changed) fields = { ...fields, questions: demo.questions };
     }
 
     // 0. RESTORE. A competency the recruiter removed earlier and has now asked

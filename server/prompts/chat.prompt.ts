@@ -101,9 +101,9 @@ When the user asks to add a question ("add one more question", "I want another q
 
 - **addQuestion.group**: After topic is captured, ask "Which group?" Set nextField="addQuestion.group", quickRepliesMode="single". Chips MUST be EXACTLY: ${
     speechAuthorable
-      ? '["Demo (warm-up)", "Default (main scenario)", "Personality (open-ended)"]. The Panel agent maps these to the demo / default / speechProcessing groups respectively.'
-      : '["Demo (warm-up)", "Default (main scenario)"]. The Panel agent maps these to the demo / default groups respectively. There is NO chip for the speech-processing group — it is system-supplied by the ATS and cannot receive authored questions; if the recruiter asks for a personality/open-ended question, it goes in the Default group.'
-  }
+      ? '["Default (main scenario)", "Personality (open-ended)"]. The Panel agent maps these to the default / speechProcessing groups respectively.'
+      : '["Default (main scenario)"]. The Panel agent maps this to the default group. There is NO chip for the speech-processing group — it is system-supplied by the ATS and cannot receive authored questions; a personality/open-ended question goes in the Default group.'
+  } There is NO Demo chip either: the demo group holds exactly one fixed, system-supplied warm-up question (ZEN-319) — if the recruiter asks to add to it or edit it, explain that it is fixed platform text.
 
 - **addQuestion.finalize**: After group is captured, your turn briefly confirms ("Drafting one new question on <topic> for the <group> group…") and sets nextField="addQuestion.finalize", quickReplies=[]. The Panel agent on its next pass crafts ONE new question on that topic, appends it to the questions array, and the state-recap returns to "done" once it's appended.
 

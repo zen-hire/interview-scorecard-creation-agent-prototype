@@ -95,19 +95,19 @@
 // so existing call sites are unchanged.
 //
 // ---------------------------------------------------------------------------
-// ZEN-322 (demo group) — why the demo question may not measure a hard skill.
+// ZEN-322 (demo group) → RESOLVED BY ZEN-319 (2026-08-06).
 //
-// The demo bullet used to read "prefer the Language trio if present … otherwise
-// the most general SOFT SKILL". Removing the English-trio half (correct, AC6)
-// took the soft-skill constraint out with it, and a warm-up "tell us about
-// yourself" started reporting that it measured Node.js. It measures no such
-// thing — a general opener evidences nothing technical, and mapping it to a hard
-// skill puts a score on a competency the answer never touched.
+// The demo bullet's history: it once preferred the English trio (removed by
+// ZEN-322 AC6), then briefly let a warm-up claim it measured Node.js, then
+// carried a prompt-only "one general soft skill, never hard" constraint while
+// the real decision waited on ZEN-319.
 //
-// The constraint is back, in prompt form only. It is NOT enforced in code, on
-// purpose: the product owner's position is that the demo question should measure
-// nothing at all, which is ZEN-319's call to make (hardcode the demo question).
-// A code guard here would pre-empt that decision.
+// ZEN-319 made the decision: the demo question is FIXED PLATFORM TEXT
+// (lib/demo-question.ts — the ATS's own wording), read-only for the
+// recruiter, and it measures NOTHING. The model no longer authors it at all;
+// the server inserts and re-pins it at the same chokepoints that enforce the
+// speech-processing policy. The demo section below only tells the model to
+// keep its hands off.
 // ---------------------------------------------------------------------------
 
 import { SPEECH_PROCESSING_AUTHORABLE } from "../lib/speech-processing.js";
@@ -168,12 +168,12 @@ isComplete = true ONLY when all 6 required are filled AND the questions array co
   ],
   "questions": [
     {
-      "text": "Tell us something about yourself.",
-      "category": "general",
-      "timeLimit": 60,
-      "preparationTime": 10,
+      "text": "A long-standing customer writes in, angry about a delayed order…",
+      "category": "scenario",
+      "timeLimit": 120,
+      "preparationTime": 90,
       "importance": 5,
-      "group": "demo",
+      "group": "default",
       "isSpeechProcessing": false,
       "competenciesMeasured": ["Customer Focus"]
     }
@@ -231,16 +231,13 @@ Rules:
     speechAuthorable ? "ALL THREE groups" : "the demo and default groups"
   }, measuring ONLY the inherited competencies
 
-### Demo group (1 question)
+### Demo group — SYSTEM-FIXED. Do NOT author.
 
-- Warm-up so the candidate gets comfortable with the platform.
-- text: a short one-line warm-up question, e.g. "Tell us something about yourself." or "What got you interested in this role?". KEEP IT SHORT — do NOT prefix with "This is the demo question…" or any other UI chrome. The right-panel UI already labels the question as Demo; the recruiter and candidate don't need it restated in the question body.
-- category: "general"
-- timeLimit: 60, preparationTime: 10, importance: 5 (shrink per the time-budget rules below if needed)
-- group: "demo", isSpeechProcessing: false
-- competenciesMeasured: exactly ONE **general / soft** competency from \`competencies\` — the most general one a warm-up answer genuinely says something about (Communication, Adaptability, Customer Focus…).
-  - ⚠️ **NEVER a hard or technical skill.** "Tell us something about yourself" evidences nothing about Node.js, PostgreSQL or React, and mapping it to one puts a score on a competency the answer never touched. Where \`classification\` is present, \`"hard"\` disqualifies a competency from the demo question outright.
-  - If the set contains no general/soft competency at all, emit an EMPTY \`competenciesMeasured\` array. Measuring nothing is honest; measuring the wrong thing is not.
+The demo (warm-up) question is fixed platform text the SERVER supplies — always the same wording, for every scorecard and every company, and it measures NOTHING (a warm-up answer evidences no competency; its \`competenciesMeasured\` and \`rubrics\` are always empty arrays).
+
+- NEVER write, reword, re-time or re-map a demo question — not on generation, not on edit, not if the recruiter asks. If they ask, leave it unchanged; the chat agent explains it is fixed platform text.
+- When \`currentExtractedFields.questions\` already contains the demo question, carry it through VERBATIM.
+- When it does not (initial generation), emit NO demo question at all — generate only the default group${speechAuthorable ? " and speech group" : ""}; the server inserts the fixed demo question itself.
 
 ### Default group (2-3 questions)
 
@@ -365,8 +362,8 @@ When the chat agent's most recent assistant message has \`nextField\` of \`"addQ
 When the chat agent's most recent assistant message has \`nextField: "addQuestion.finalize"\`, the user has supplied both a topic and a group in earlier turns. Walk the chat history to find them:
   - The topic = the user's reply to the \`addQuestion.topic\` turn (a competency name or free text).
   - The group label = the user's reply to the \`addQuestion.group\` turn. Map it as follows:
-    - "Demo (warm-up)" / "demo" → group: "demo", category: "general", timeLimit: 60, preparationTime: 10, isSpeechProcessing: false
     - "Default (main scenario)" / "default" / "main" → group: "default", category: "scenario" (or "situational" if the topic doesn't suit a scenario), timeLimit: 120, preparationTime: 90, isSpeechProcessing: false
+    - "demo" (typed — this chip is no longer offered) → group: "default" as above. The demo group holds exactly one fixed, system-supplied question and can never receive authored ones (ZEN-319).
 ${
     speechAuthorable
       ? `    - "Personality (open-ended)" / "personality" / "speech" → group: "speechProcessing", category: "behavioral", timeLimit: 60, preparationTime: 10, isSpeechProcessing: true`

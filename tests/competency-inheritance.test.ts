@@ -532,7 +532,9 @@ section("AC4 — the guard fires at the store chokepoint and logs the defect");
     ],
   });
 
-  const q = updated?.extractedFields.questions?.[0];
+  // ZEN-319 inserts the fixed demo question at index 0 — read the default
+  // question the fixture wrote.
+  const q = updated?.extractedFields.questions?.find((x) => x.group === "default");
   eq("the store strips the invented name before it is persisted", q?.competenciesMeasured.join(","), "React");
   eq("the store keeps rubrics aligned", q?.rubrics?.length, 1);
   eq("the surviving rubric is the right one", q?.rubrics?.[0]?.competencyName, "React");
@@ -708,7 +710,11 @@ section("AC5 — seeded-but-empty refuses; bare-unseeded generates with a warnin
   check("questions were produced", generated.length > 0);
   check(
     "the guard leaves a self-consistent scorecard alone — nothing was stripped",
-    generated.every((q) => q.competenciesMeasured.join(",") === "Adaptability"),
+    // The fixed demo question (ZEN-319) measures nothing by design — the
+    // guard's no-strip property is asserted on the questions the model wrote.
+    generated
+      .filter((q) => q.group !== "demo")
+      .every((q) => q.competenciesMeasured.join(",") === "Adaptability"),
     JSON.stringify(generated.map((q) => q.competenciesMeasured)),
   );
 
@@ -889,9 +895,9 @@ section("REGRESSION — the recruiter's manual add is not treated as an inventio
   );
   check(
     "and questions may measure it",
-    (after?.extractedFields.questions ?? []).every(
-      (q) => q.competenciesMeasured.join(",") === "Negotiation",
-    ),
+    (after?.extractedFields.questions ?? [])
+      .filter((q) => q.group !== "demo")
+      .every((q) => q.competenciesMeasured.join(",") === "Negotiation"),
   );
 }
 

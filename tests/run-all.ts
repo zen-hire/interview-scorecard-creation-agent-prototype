@@ -21,6 +21,8 @@ const cmds: { name: string; args: string[] }[] = [
   { name: "flow A ask step: entry, anchor, refusal, pick", args: ["tests/flow-a-ask-step.test.ts"] },
   // ZEN-331 — truthful change reporting + panel restore surface. Stubbed, no network.
   { name: "turn report: diff, mismatch guard, panel restore", args: ["tests/turn-report.test.ts"] },
+  // ZEN-319 — the demo question is fixed text. Pure + chokepoint, no network.
+  { name: "demo question: fixed text, exactly one, measures nothing", args: ["tests/demo-question.test.ts"] },
   // ---- everything below here spends real money ----
   { name: "canned scenarios (LLM)", args: ["tests/canned-scenarios.test.ts"] },
 ];

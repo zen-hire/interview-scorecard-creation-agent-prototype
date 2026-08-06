@@ -12,6 +12,7 @@ import { FINAL_EXTRACTOR_SYSTEM_PROMPT } from "../prompts/final-extractor.prompt
 import { ChatMessage, PartialScorecard, ScorecardOutput } from "../types.js";
 import { normalizeFinal } from "../lib/normalize-final.js";
 import { enforceSpeechAuthoringPolicy } from "../lib/speech-processing.js";
+import { enforceDemoQuestion } from "../lib/demo-question.js";
 
 export interface RunFinalExtractorArgs {
   chatHistory: ChatMessage[];
@@ -80,7 +81,7 @@ export async function runFinalExtractor(
     };
   }
 
-  const normalized = normalizeFinal(parsed) as ScorecardOutput;
+  let normalized = normalizeFinal(parsed) as ScorecardOutput;
 
   // ZEN-332 AC1/AC2 — the finalize path does NOT go through the draft-store
   // chokepoint (its output leaves the service directly), so the same
@@ -109,6 +110,22 @@ export async function runFinalExtractor(
         });
       }
     }
+  }
+
+  // ZEN-319 — same guarantee on the finalize path: exactly one demo question,
+  // the fixed text, measuring nothing. Re-normalized afterwards so an
+  // INSERTED demo question gets its Lexical envelope like every other
+  // question (normalizeFinal is deterministic, so the second pass changes
+  // nothing else).
+  const demo = enforceDemoQuestion(normalized.questions);
+  if (demo.changed) {
+    normalized.questions = demo.questions ?? [];
+    for (const text of demo.replaced) {
+      console.log(
+        `[final-extractor] AI-authored demo question ("${text.slice(0, 60)}") replaced with the fixed text in the final output`,
+      );
+    }
+    normalized = normalizeFinal(normalized) as ScorecardOutput;
   }
 
   return {

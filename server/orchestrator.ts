@@ -17,12 +17,26 @@ import {
   SseErrorAgent,
 } from "./lib/llm-errors.js";
 import { resolveInheritedSet } from "./lib/competency.js";
+import { enforceDemoQuestion } from "./lib/demo-question.js";
 import {
   claimsChangeInPastTense,
   computeTurnDiff,
   renderTurnDiff,
 } from "./lib/turn-diff.js";
 import { DraftState, PartialScorecard } from "./types.js";
+
+/**
+ * ZEN-319 — insert/pin the fixed demo question BEFORE the time-budget clamp
+ * runs, so the clamp arithmetic sees the true question set (the server-
+ * supplied demo consumes budget like any other question). The draft-store
+ * chokepoint still re-enforces it afterwards as the guarantee; this just
+ * feeds the clamp honest numbers.
+ */
+function withDemoQuestion(fields: PartialScorecard): PartialScorecard {
+  if (fields.questions === undefined) return fields;
+  const demo = enforceDemoQuestion(fields.questions);
+  return demo.changed ? { ...fields, questions: demo.questions } : fields;
+}
 
 export type SseEvent =
   | { type: "delta"; delta: string }
@@ -290,7 +304,7 @@ export async function runChatTurn(
       // Deterministic time-budget enforcement — Sonnet drifts past
       // totalTimeLimit on edits; clamp it here so the right panel always
       // shows a sum-of-durations within budget.
-      const budgetCheck = enforceTimeBudget(panelResult.extractedFields);
+      const budgetCheck = enforceTimeBudget(withDemoQuestion(panelResult.extractedFields));
       logTimeBudget(draftId, budgetCheck, { turnIdx, pass: "post-user" });
       void logEvent(draftId, "agent3-response", {
         turnIdx,
@@ -548,7 +562,7 @@ export async function runChatTurn(
       // Same deterministic time-budget clamp as the post-user pass.
       // Sonnet's INITIAL generation is the most common offender — it
       // picks 90+60 per default question regardless of budget.
-      const budgetCheck = enforceTimeBudget(genResult.extractedFields);
+      const budgetCheck = enforceTimeBudget(withDemoQuestion(genResult.extractedFields));
       logTimeBudget(draftId, budgetCheck, { turnIdx, pass: "autofire" });
       void logEvent(draftId, "agent3-response", {
         turnIdx,

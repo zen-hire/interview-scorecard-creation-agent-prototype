@@ -194,7 +194,7 @@ database access to resolve it. Two reasons, and both matter:
 
 | Group | Purpose | Editable by the recruiter |
 |---|---|---|
-| `demo` | warm-up, so the candidate meets the platform | ❓ open — see §9 |
+| `demo` | warm-up, so the candidate meets the platform | **no** — fixed platform text (decided 2026-08-06) |
 | `default` | the role-specific scenarios; the heart of the test | **yes** |
 | `speechProcessing` | fixed personality/language block | **no** — system-supplied |
 
@@ -282,7 +282,7 @@ the defect exists only between them, and nothing surfaces it.
 
 Feeding the description to the author aligns author and grader.
 
-### 7.4 The demo question is fixed text 🔨
+### 7.4 The demo question is fixed text ✅
 
 **Why:** it is always the same question. Generating it fresh each time adds cost,
 latency, and variance for no benefit — and forgetting the demo group is a recurring
@@ -292,6 +292,16 @@ manual-authoring mistake that hardcoding removes.
 
 > *"This is the demo question, just to make you familiar with the platform. Tell us
 > something about yourself."*
+
+**Built (ZEN-319):** the model never authors it; the server inserts and re-pins
+exactly one demo question at the same chokepoints that enforce the
+speech-processing policy (`server/lib/demo-question.ts`). Two decisions from
+the product owner, 2026-08-06:
+
+- **Read-only.** The same warm-up for every company; the panel renders the
+  demo row without edit/delete controls. (Closes what §9 used to list as open.)
+- **It measures nothing.** A warm-up answer evidences no competency;
+  `competenciesMeasured` is pinned empty in prompt and code.
 
 ### 7.5 The speech-processing group is system-supplied and read-only 🔨
 
@@ -401,8 +411,6 @@ synthetic ids are replaced by real ones.
   create modal is manual-only (no "fill with AI"), and creation goes through the
   shared ATS creation service at integration (ZEN-362) — never a second generator.
 - **Deployment model.** Separate service, or folded into the main API? Undecided.
-- **Is the demo question editable** once it is fixed text? Recommendation is read-only
-  for consistency across companies; not confirmed.
 - **What `job_description` should carry**, given the ATS save contract requires it and
   this agent has no such concept.
 - **EU AI Act ownership.** AI systems evaluating candidates in employment are

@@ -388,7 +388,11 @@ section("REGRESSION — remove, then restore: the guard permits the round trip")
   );
   eq(
     "and the question may measure it again",
-    restored?.extractedFields.questions?.[0]?.competenciesMeasured.join(","),
+    // ZEN-319 inserts the fixed demo question at index 0 — read the default
+    // question the fixture actually wrote.
+    restored?.extractedFields.questions
+      ?.find((x) => x.group === "default")
+      ?.competenciesMeasured.join(","),
     "TypeScript,System Design",
   );
 
@@ -437,10 +441,16 @@ section("REGRESSION — a name the position NEVER sent is still rejected");
   );
   eq(
     "and the mapping that pointed at it goes too",
-    updated?.extractedFields.questions?.[0]?.competenciesMeasured.join(","),
+    updated?.extractedFields.questions
+      ?.find((x) => x.group === "default")
+      ?.competenciesMeasured.join(","),
     "TypeScript",
   );
-  eq("the orphan rubric goes with it", updated?.extractedFields.questions?.[0]?.rubrics?.length, 1);
+  eq(
+    "the orphan rubric goes with it",
+    updated?.extractedFields.questions?.find((x) => x.group === "default")?.rubrics?.length,
+    1,
+  );
   eq(
     "the anchor was not widened by the attempt",
     updated?.inheritedCompetencyKeys?.length,
@@ -486,12 +496,17 @@ section("REGRESSION — a name the position NEVER sent is still rejected");
   );
   eq(
     "the question keeps the restored mapping and loses the invented one",
-    updated?.extractedFields.questions?.[0]?.competenciesMeasured.join(","),
+    updated?.extractedFields.questions
+      ?.find((x) => x.group === "default")
+      ?.competenciesMeasured.join(","),
     "System Design,Communication",
   );
   eq(
     "rubrics stay index-aligned with what survived",
-    updated?.extractedFields.questions?.[0]?.rubrics?.map((r) => r.competencyName).join(","),
+    updated?.extractedFields.questions
+      ?.find((x) => x.group === "default")
+      ?.rubrics?.map((r) => r.competencyName)
+      .join(","),
     "System Design,Communication",
   );
 
@@ -713,29 +728,33 @@ section("REGRESSION 1 — the prompt permits restore and still forbids invention
   );
 }
 
-section("REGRESSION 2 — the demo question may not measure a hard skill");
+section("REGRESSION 2 — the demo question cannot measure anything at all (ZEN-319)");
 
+// The original regression here was the demo question claiming to measure a
+// hard skill. ZEN-319 resolved the whole class: the demo question is FIXED
+// platform text the model never authors, and it measures NOTHING — so the
+// assertions now pin the stronger rule, not the interim soft-skill one.
 {
   check(
     "the loosened wording is gone",
     !/the most general competency in `competencies`/.test(PANEL_SYSTEM_PROMPT),
   );
   check(
-    "the demo question is constrained to a general / soft competency",
-    /general \/ soft/.test(PANEL_SYSTEM_PROMPT),
+    "the demo group is declared system-fixed, not authorable",
+    /Demo group — SYSTEM-FIXED\. Do NOT author\./.test(PANEL_SYSTEM_PROMPT),
   );
   check(
-    "…and a hard or technical skill is forbidden outright",
-    /NEVER a hard or technical skill/.test(PANEL_SYSTEM_PROMPT),
+    "…measuring NOTHING, with empty mappings pinned in the prompt",
+    /measures NOTHING/.test(PANEL_SYSTEM_PROMPT) &&
+      /`competenciesMeasured` and `rubrics` are always empty arrays/.test(PANEL_SYSTEM_PROMPT),
   );
   check(
-    "…with `classification: hard` named as the disqualifier the data actually carries",
-    /`"hard"` disqualifies a competency from the demo question/.test(PANEL_SYSTEM_PROMPT),
+    "…and the model is told never to write or reword one",
+    /NEVER write, reword, re-time or re-map a demo question/.test(PANEL_SYSTEM_PROMPT),
   );
   check(
-    "measuring NOTHING is preferred over measuring a hard skill",
-    /emit an EMPTY `competenciesMeasured` array/.test(PANEL_SYSTEM_PROMPT) &&
-      /Measuring nothing is honest/.test(PANEL_SYSTEM_PROMPT),
+    "the old authoring instruction is gone",
+    !/a short one-line warm-up question/.test(PANEL_SYSTEM_PROMPT),
   );
   check(
     "AC6 still holds — the English trio has NOT crept back in with it",
