@@ -38,7 +38,15 @@ function isFilled(v: unknown): boolean {
   return true;
 }
 
-export function buildStateRecap(draft: DraftState): string {
+export function buildStateRecap(
+  draft: DraftState,
+  // ZEN-331 AC4/AC7 — the orchestrator's deterministic account of what the
+  // panel pass ACTUALLY changed this turn (lib/turn-diff.ts), or null before
+  // the scorecard exists. When present it is appended last, so it is the
+  // freshest thing in the chat agent's context — the agent reports from it
+  // and from nothing else.
+  turnDiffBlock: string | null = null,
+): string {
   const { filled, missing } = computeCompletion(draft.extractedFields);
   // ZEN-368 — the ask order depends on the entry: a test-library draft gets a
   // competencies ask step; a position draft inherits and is never asked.
@@ -85,7 +93,7 @@ ${company.description ? `About: ${company.description}\n` : ""}`
 Already filled: ${filledLine}.
 Still missing (required): ${missingLine}.
 ${manualEditBlock}
-${nextTurnInstruction}`;
+${nextTurnInstruction}${turnDiffBlock ? `\n\n${turnDiffBlock}` : ""}`;
 }
 
 /**

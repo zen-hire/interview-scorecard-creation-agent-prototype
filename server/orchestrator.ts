@@ -17,6 +17,11 @@ import {
   SseErrorAgent,
 } from "./lib/llm-errors.js";
 import { resolveInheritedSet } from "./lib/competency.js";
+import {
+  claimsChangeInPastTense,
+  computeTurnDiff,
+  renderTurnDiff,
+} from "./lib/turn-diff.js";
 import { DraftState, PartialScorecard } from "./types.js";
 
 export type SseEvent =
@@ -322,7 +327,24 @@ export async function runChatTurn(
   });
 
   // 4. Build state-recap from the FRESH state (post-Agent-3 merge).
-  const stateRecap = buildStateRecap(draftAfterPanel);
+  //
+  // ZEN-331 AC4/AC7 — once the scorecard exists, the recap carries THIS
+  // TURN'S ACTUAL CHANGES, computed from state, and the chat prompt binds the
+  // agent to report only from that block. Scoped to post-generation turns on
+  // purpose: before generation the turns capture basics (name, role…), which
+  // the competency/question diff cannot see, and a "NOTHING changed" banner
+  // over a captured name would itself be a lie.
+  const editPhase = scorecardLooksGenerated(draftAfterUser.extractedFields);
+  const turnDiff = editPhase
+    ? computeTurnDiff(
+        draftAfterUser.extractedFields,
+        draftAfterPanel.extractedFields,
+      )
+    : null;
+  const stateRecap = buildStateRecap(
+    draftAfterPanel,
+    turnDiff ? renderTurnDiff(turnDiff) : null,
+  );
   void logEvent(draftId, "state-recap", { turnIdx, stateRecap });
 
   // 5. Run Agent 1 (Chat agent, streaming) with an honest, current recap.
@@ -399,6 +421,23 @@ export async function runChatTurn(
     meta: chatResult.meta,
     ...chatResult.diag,
   });
+
+  // ZEN-331 AC4 — the mismatch guard. The panel changed nothing this turn,
+  // yet the reply claims a change in the past tense: the exact live failure
+  // ("System Design is back in the mix" over a no-op). Warn-level defect
+  // signal — the prompt should make this unreachable; the log tells us when
+  // it isn't.
+  if (turnDiff?.isEmpty && claimsChangeInPastTense(chatResult.text)) {
+    console.warn(
+      "[orchestrator] chat reply claims a change but the panel made none — see chat.change.reported_mismatch",
+    );
+    void logEvent(draftId, "chat.change.reported_mismatch", {
+      draftId,
+      turnIdx,
+      claimed: chatResult.text.slice(0, 300),
+      actual: "no panel change this turn",
+    });
+  }
 
   // 6. Persist assistant message.
   const assistantMsg = {

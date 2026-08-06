@@ -384,6 +384,12 @@ Output the full extractedFields snapshot (with the new question appended) and se
 - Prefer the latest conversational statement.
 - Once \`questions\` is generated, don't regenerate them every turn unless the recruiter explicitly asks to redo, or \`competencies\` changed since. The addQuestion sub-flow APPENDS — it never regenerates the whole array.
 
+# Competency edit scope (ZEN-331 — apply the request that was made, not a bigger one)
+
+- "remove X **from the questions**" / "from all questions" = STOP MEASURING it: delete X from every \`competenciesMeasured\` (and its \`rubrics\` entries) but KEEP X in the top-level \`competencies\` array. Observed failure: this request once removed the competency from the scorecard too — a plausible reading, but not the one that was asked for.
+- "remove X" / "remove X from the scorecard" / "drop X entirely" = remove it from \`competencies\` AND from every question's mappings.
+- If the latest request is AMBIGUOUS — about which competency it means, or about which of the two scopes above — CHANGE NOTHING (emit the snapshot unmodified). The chat agent asks the clarifying question on this same turn; you act on the answer next turn. An unrequested edit is worse than a delayed one.
+
 # Output ONLY the JSON object. No explanation.`;
 }
 

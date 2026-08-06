@@ -19,6 +19,8 @@ const cmds: { name: string; args: string[] }[] = [
   { name: "speech-processing policy: no authoring, no competency spend", args: ["tests/speech-processing.test.ts"] },
   // ZEN-368 — Flow A: the agent asks, the recruiter picks. Stubbed, no network.
   { name: "flow A ask step: entry, anchor, refusal, pick", args: ["tests/flow-a-ask-step.test.ts"] },
+  // ZEN-331 — truthful change reporting + panel restore surface. Stubbed, no network.
+  { name: "turn report: diff, mismatch guard, panel restore", args: ["tests/turn-report.test.ts"] },
   // ---- everything below here spends real money ----
   { name: "canned scenarios (LLM)", args: ["tests/canned-scenarios.test.ts"] },
 ];

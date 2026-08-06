@@ -75,6 +75,13 @@ export type SessionEventType =
    * never was.
    */
   | "competency.restored"
+  // ---- ZEN-331 chat-truthfulness events ----
+  /**
+   * warn — the chat agent's reply claims a change in the past tense while the
+   * panel pass changed NOTHING this turn. Heuristic (see lib/turn-diff.ts),
+   * and a defect signal: the turn-diff block should make this unreachable.
+   */
+  | "chat.change.reported_mismatch"
   // ---- ZEN-368 Flow A (test-library entry) events ----
   /** info — the ask step fired: the agent asked which competencies to measure. */
   | "flowA.competencies.asked"

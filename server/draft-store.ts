@@ -279,7 +279,10 @@ class DraftStore {
           console.log(
             `[draft-store] competency "${name}" was inherited and is being restored — identity taken from the position, not the model`,
           );
-          void logEvent(id, "competency.restored", { draftId: id, name });
+          // ZEN-331 — `surface` says WHO restored it: this path is the model
+          // acting on a chat request; the recruiter's own panel re-add logs
+          // from patchField with surface "panel".
+          void logEvent(id, "competency.restored", { draftId: id, name, surface: "chat" });
         }
       }
     }
@@ -358,7 +361,27 @@ class DraftStore {
   ): DraftState | undefined {
     const draft = this.store.get(id);
     if (!draft) return undefined;
+    // ZEN-331 AC1/AC2 — remember what was on the scorecard BEFORE this edit,
+    // so a re-add of a previously-removed inherited competency is visible as
+    // the RESTORE it is (logged below with surface "panel").
+    const keysBefore = new Set(competencyKeysOf(draft.extractedFields.competencies));
+    const anchorBefore = draft.inheritedCompetencyKeys
+      ? new Set(draft.inheritedCompetencyKeys)
+      : null;
     setByPath(draft.extractedFields as unknown as Record<string, unknown>, field, newValue);
+
+    if (anchorBefore && field.split(".")[0] === "competencies") {
+      for (const c of draft.extractedFields.competencies ?? []) {
+        const k = typeof c?.name === "string" ? c.name.trim().toLowerCase() : "";
+        if (k && !keysBefore.has(k) && anchorBefore.has(k)) {
+          void logEvent(id, "competency.restored", {
+            draftId: id,
+            name: c.name,
+            surface: "panel",
+          });
+        }
+      }
+    }
 
     if (draft.inheritedCompetencyKeys !== undefined && field.split(".")[0] === "competencies") {
       const merged = new Set(draft.inheritedCompetencyKeys);
