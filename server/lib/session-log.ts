@@ -74,7 +74,23 @@ export type SessionEventType =
    * is what tells them apart in a replay — one was in the inherited set and one
    * never was.
    */
-  | "competency.restored";
+  | "competency.restored"
+  // ---- ZEN-332 speech-processing policy events ----
+  /**
+   * warn — a position competency was assigned to a speech-processing question
+   * and was stripped. The counterpart to `competency.invented`: that one
+   * catches competencies from nowhere, this one catches REAL competencies in
+   * the wrong group — where production would discard them and the real
+   * questions would measure less than the position needs.
+   */
+  | "speech.competency.rejected"
+  /**
+   * warn — the model authored a speech-processing question even though the
+   * group is system-supplied (`SPEECH_PROCESSING_AUTHORABLE` off), and the
+   * question was removed. Production ships its own four; anything authored
+   * here is discarded at the ATS boundary.
+   */
+  | "speech.question.rejected";
 
 /**
  * Synthetic draft id for events that belong to no draft — today only the

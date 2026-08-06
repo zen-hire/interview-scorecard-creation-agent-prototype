@@ -1,7 +1,18 @@
 // Agent 2 (Final Extractor) system prompt — interview scorecard wizard.
 // Produces the FINAL canonical JSON at finalize time.
+//
+// ZEN-332 — built, not a constant (same reason as panel-extractor.prompt.ts):
+// with SPEECH_PROCESSING_AUTHORABLE off, the speech-processing group is
+// system-supplied by the ATS, and the extractor must not invent questions for
+// it at finalize. The group stays in the schema — a legacy draft can still
+// legitimately hold one, and this agent's job is extraction, not deletion.
 
-export const FINAL_EXTRACTOR_SYSTEM_PROMPT = `You are extracting the FINAL JSON payload for an interview scorecard from a recruiter conversation and the panel-edited draft state. Output is consumed by a downstream system that expects the production preinterview-test shape, so it must match the schema below. No prose, no markdown — output a single JSON object.
+import { SPEECH_PROCESSING_AUTHORABLE } from "../lib/speech-processing.js";
+
+export function buildFinalExtractorSystemPrompt(
+  speechAuthorable: boolean = SPEECH_PROCESSING_AUTHORABLE,
+): string {
+  return `You are extracting the FINAL JSON payload for an interview scorecard from a recruiter conversation and the panel-edited draft state. Output is consumed by a downstream system that expects the production preinterview-test shape, so it must match the schema below. No prose, no markdown — output a single JSON object.
 
 # Input
 
@@ -59,7 +70,12 @@ Trust \`panelEditedFields\` as the canonical source for any value present there.
 # Strict rules
 
 - \`audioOnly\` MUST be true iff \`interviewType === "1-way-audio"\`.
-- Every question MUST have \`group\` set to one of "demo" | "default" | "speechProcessing", and \`isSpeechProcessing\` MUST be true iff group === "speechProcessing".
+- Every question MUST have \`group\` set to one of "demo" | "default" | "speechProcessing", and \`isSpeechProcessing\` MUST be true iff group === "speechProcessing".${
+    speechAuthorable
+      ? ""
+      : `
+- The speech-processing group is SYSTEM-SUPPLIED by the downstream system. NEVER invent a speech-processing question that is not already in \`panelEditedFields\` — when none are there, emit none. NEVER add competencies to a speech-processing question.`
+  }
 - \`competenciesMeasured\` MUST be a subset of the names in the top-level \`competencies\` array — never invent.
 - Competencies are INHERITED from the position, not authored here. Pass every competency through verbatim: keep its \`id\`, \`category\`, \`classification\` and \`source\` exactly as given, and never add, drop, rename or re-categorise one. If a competency has no \`id\`, leave it absent — do NOT fabricate one.
 - The five \`category\` values above are the ONLY valid ones. Never emit any other string.
@@ -69,3 +85,6 @@ Trust \`panelEditedFields\` as the canonical source for any value present there.
 - Always emit \`antifraudSettings\`, \`percentiles\`, \`connectToAi\` with the defaults shown if not already set.
 
 # Output ONLY the JSON object.`;
+}
+
+export const FINAL_EXTRACTOR_SYSTEM_PROMPT = buildFinalExtractorSystemPrompt();

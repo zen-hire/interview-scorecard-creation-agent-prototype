@@ -9,6 +9,7 @@ import {
   REQUIRED_FIELD_PATHS,
   RequiredField,
 } from "../types.js";
+import { requiredQuestionGroups } from "./speech-processing.js";
 
 export function isFilled(v: unknown): boolean {
   if (v === undefined || v === null) return false;
@@ -61,17 +62,18 @@ function isRequiredFieldFilled(key: RequiredField, value: unknown): boolean {
     return arr.some((c) => typeof c.name === "string" && c.name.trim().length > 0);
   }
   if (key === "questions") {
-    // ⚠️ TICKET A3 OWNS THIS HALF — do not fold it into a competency change.
+    // ZEN-332 AC6 — the questions half of this gate (ZEN-322 owns the
+    // competencies half above; the two were deliberately landed separately).
     //
-    // It currently requires one question in each of demo/default/speechProcessing.
-    // A3 makes the speech-processing group SYSTEM-SUPPLIED (the ATS attaches its
-    // own hardcoded speech questions), at which point demanding one here becomes
-    // wrong. ZEN-322 deliberately left it alone: if both tickets edited this
-    // predicate, whichever landed second would silently undo the first.
+    // The speech-processing group is SYSTEM-SUPPLIED: the ATS attaches its own
+    // hardcoded speech questions and the agent no longer authors any, so
+    // demanding one here would make Continue unsatisfiable. Which groups are
+    // required keys off the capability flag in `speech-processing.ts` — when
+    // the group becomes authorable again, the requirement comes back with it.
     const arr = value as QuestionItem[];
     if (arr.length === 0) return false;
     const groups = new Set(arr.map((q) => q.group));
-    return groups.has("demo") && groups.has("default") && groups.has("speechProcessing");
+    return requiredQuestionGroups().every((g) => groups.has(g));
   }
   if (key === "totalTimeLimit") {
     return typeof value === "number" && value > 0;

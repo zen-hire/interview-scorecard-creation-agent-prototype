@@ -11,6 +11,7 @@ import { HEALTH_LOG_ID, logEvent } from "../lib/session-log.js";
 import { FINAL_EXTRACTOR_SYSTEM_PROMPT } from "../prompts/final-extractor.prompt.js";
 import { ChatMessage, PartialScorecard, ScorecardOutput } from "../types.js";
 import { normalizeFinal } from "../lib/normalize-final.js";
+import { enforceSpeechAuthoringPolicy } from "../lib/speech-processing.js";
 
 export interface RunFinalExtractorArgs {
   chatHistory: ChatMessage[];
@@ -80,6 +81,36 @@ export async function runFinalExtractor(
   }
 
   const normalized = normalizeFinal(parsed) as ScorecardOutput;
+
+  // ZEN-332 AC1/AC2 — the finalize path does NOT go through the draft-store
+  // chokepoint (its output leaves the service directly), so the same
+  // speech-processing policy runs here: a speech question the model authored
+  // at finalize would otherwise ship in the output only to be discarded at the
+  // ATS boundary. No-op while none are emitted, and while
+  // SPEECH_PROCESSING_AUTHORABLE stays off.
+  const speech = enforceSpeechAuthoringPolicy(normalized.questions);
+  if (speech.removed.length > 0) {
+    normalized.questions = speech.questions ?? [];
+    for (const gone of speech.removed) {
+      console.warn(
+        `[final-extractor] speech-processing question ${gone.index} ("${gone.text.slice(0, 60)}") was AI-authored — removed from the final output`,
+      );
+      void logEvent(args.draftId ?? HEALTH_LOG_ID, "speech.question.rejected", {
+        draftId: args.draftId ?? null,
+        questionIndex: gone.index,
+        text: gone.text,
+        stage: "finalize",
+      });
+      for (const competencyName of gone.competenciesMeasured) {
+        void logEvent(args.draftId ?? HEALTH_LOG_ID, "speech.competency.rejected", {
+          draftId: args.draftId ?? null,
+          competencyName,
+          stage: "finalize",
+        });
+      }
+    }
+  }
+
   return {
     ok: true,
     json: normalized,

@@ -15,6 +15,8 @@ const cmds: { name: string; args: string[] }[] = [
   { name: "competency inheritance: seam, guard, no-seed path", args: ["tests/competency-inheritance.test.ts"] },
   // ZEN-322 (restore) — remove-then-restore is undo, not invention. Stubbed too.
   { name: "competency restore: undo vs invention, demo-question constraint", args: ["tests/competency-restore.test.ts"] },
+  // ZEN-332 — the speech-processing group is system-supplied. Pure + chokepoint, no network.
+  { name: "speech-processing policy: no authoring, no competency spend", args: ["tests/speech-processing.test.ts"] },
   // ---- everything below here spends real money ----
   { name: "canned scenarios (LLM)", args: ["tests/canned-scenarios.test.ts"] },
 ];

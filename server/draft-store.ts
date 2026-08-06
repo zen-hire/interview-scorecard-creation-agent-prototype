@@ -14,6 +14,7 @@ import {
   normalizeCompetencies,
   restoreInheritedIdentity,
 } from "./lib/competency.js";
+import { enforceSpeechAuthoringPolicy } from "./lib/speech-processing.js";
 import { logEvent } from "./lib/session-log.js";
 
 class DraftStore {
@@ -194,6 +195,40 @@ class DraftStore {
   setExtractedFields(id: string, fields: PartialPosition): DraftState | undefined {
     const draft = this.store.get(id);
     if (!draft) return undefined;
+
+    // ZEN-332 AC1/AC2 — the speech-processing policy runs FIRST, at this same
+    // chokepoint and for the same reason the competency guards live here:
+    // every AI write lands here, so a speech question the prompt failed to
+    // suppress can never reach a draft however it got emitted. It runs BEFORE
+    // the competency guards so a rejected speech question is reported once, as
+    // what it is (a whole question production would discard), rather than
+    // first shedding its mappings into `competency.invented` noise. A no-op
+    // when `SPEECH_PROCESSING_AUTHORABLE` is on — see lib/speech-processing.ts.
+    if (fields.questions !== undefined) {
+      const speech = enforceSpeechAuthoringPolicy(fields.questions);
+      for (const gone of speech.removed) {
+        console.warn(
+          `[draft-store] speech-processing question ${gone.index} ("${gone.text.slice(0, 60)}") was AI-authored — removed; the ATS supplies this group itself`,
+        );
+        void logEvent(id, "speech.question.rejected", {
+          draftId: id,
+          questionIndex: gone.index,
+          text: gone.text,
+        });
+        for (const competencyName of gone.competenciesMeasured) {
+          console.warn(
+            `[draft-store] competency "${competencyName}" was assigned to that speech-processing question — stripped; the group measures the system's English trio and nothing else`,
+          );
+          void logEvent(id, "speech.competency.rejected", {
+            draftId: id,
+            competencyName,
+          });
+        }
+      }
+      if (speech.removed.length > 0) {
+        fields = { ...fields, questions: speech.questions };
+      }
+    }
 
     // 0. RESTORE. A competency the recruiter removed earlier and has now asked
     //    back arrives from the model with nothing but a name — it left the

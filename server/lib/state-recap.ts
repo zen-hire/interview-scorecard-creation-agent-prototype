@@ -8,6 +8,14 @@ import {
   getRequiredFieldValue,
   nextRequiredField,
 } from "./completion.js";
+import { SPEECH_PROCESSING_AUTHORABLE } from "./speech-processing.js";
+
+// ZEN-332 — the addQuestion sub-flow's group chips. With authoring off there
+// is no "Personality (open-ended)" chip: the speech-processing group is
+// system-supplied by the ATS and cannot receive authored questions.
+const ADD_QUESTION_GROUP_CHIPS = SPEECH_PROCESSING_AUTHORABLE
+  ? '["Demo (warm-up)", "Default (main scenario)", "Personality (open-ended)"]'
+  : '["Demo (warm-up)", "Default (main scenario)"]';
 
 function getByPath(obj: unknown, path: string): unknown {
   if (!obj || typeof obj !== "object") return undefined;
@@ -109,10 +117,19 @@ function renderNextFieldInstruction(
 // The chat agent's text just narrates this; the Panel agent on its next
 // pass does the actual generation.
 function renderQuestionsTriggerInstruction(guided: boolean): string {
+  // ZEN-332 — the group list the announcement names follows the capability
+  // flag: with authoring off, the speech-processing group is system-supplied
+  // and the agent must not promise to draft it.
+  const guidedGroups = SPEECH_PROCESSING_AUTHORABLE
+    ? "Demo / Default / Speech groups"
+    : "Demo / Default groups";
+  const quickGroups = SPEECH_PROCESSING_AUTHORABLE
+    ? "Demo (warm-up), Default (role-specific scenarios), and Speech Processing (personality / language) groups"
+    : "Demo (warm-up) and Default (role-specific scenarios) groups";
   if (guided) {
-    return 'Your next turn MUST trigger the full-scorecard generation AND open the guided review. The recruiter chose the GUIDED path — they want to review the scorecard with you step by step. Phrase it like: "Drafting your scorecard now — competencies, questions across Demo / Default / Speech groups, and the question→competency mapping. Then we\'ll go through it together. First up: do the competencies I\'m measuring look right for this role?" Set nextField="questions", quickRepliesMode="single", quickReplies=["Competencies look good", "Let me adjust a competency"]. The Panel agent generates everything on this same pass; you do NOT write the competencies/questions in your text — just announce the draft and ask the first review question (about competencies).';
+    return `Your next turn MUST trigger the full-scorecard generation AND open the guided review. The recruiter chose the GUIDED path — they want to review the scorecard with you step by step. Phrase it like: "Drafting your scorecard now — competencies, questions across ${guidedGroups}, and the question→competency mapping. Then we'll go through it together. First up: do the competencies I'm measuring look right for this role?" Set nextField="questions", quickRepliesMode="single", quickReplies=["Competencies look good", "Let me adjust a competency"]. The Panel agent generates everything on this same pass; you do NOT write the competencies/questions in your text — just announce the draft and ask the first review question (about competencies).`;
   }
-  return 'Your next turn MUST trigger the full-scorecard generation. Phrase it like: "Got it — drafting your full scorecard now. I\'ll pick competencies tailored to this role, draft questions across Demo (warm-up), Default (role-specific scenarios), and Speech Processing (personality / language) groups, and map each question to the competencies it measures. Takes ~5-10s. You\'ll see it appear in the right panel; click anything to tweak." Set quickRepliesMode="single", nextField="questions", quickReplies=[]. The Panel agent will generate competencies AND questions AND mapping together on its next pass — you do NOT write competencies or questions in your text, just announce that they are being drafted.';
+  return `Your next turn MUST trigger the full-scorecard generation. Phrase it like: "Got it — drafting your full scorecard now. I'll pick competencies tailored to this role, draft questions across ${quickGroups}, and map each question to the competencies it measures. Takes ~5-10s. You'll see it appear in the right panel; click anything to tweak." Set quickRepliesMode="single", nextField="questions", quickReplies=[]. The Panel agent will generate competencies AND questions AND mapping together on its next pass — you do NOT write competencies or questions in your text, just announce that they are being drafted.`;
 }
 
 // Recap branch for after the scorecard is fully drafted. Hands routing
@@ -137,7 +154,7 @@ function renderPostGenerationInstruction(draft: DraftState): string {
   // Mid sub-flow continuations — explicit per-state instructions so Agent 1
   // doesn't have to infer the state from scratch each turn.
   if (lastAssistantNextField === "addQuestion.topic") {
-    return `The user just answered your previous "What should this question be about?" question. Continue the addQuestion sub-flow: ask which group this question belongs to. Phrase like "Got it — '<topic from user reply>'. Which group should this go in?" Set nextField="addQuestion.group", quickRepliesMode="single", quickReplies EXACTLY=["Demo (warm-up)", "Default (main scenario)", "Personality (open-ended)"]. The user already gave you the topic — DON'T re-ask for it.`;
+    return `The user just answered your previous "What should this question be about?" question. Continue the addQuestion sub-flow: ask which group this question belongs to. Phrase like "Got it — '<topic from user reply>'. Which group should this go in?" Set nextField="addQuestion.group", quickRepliesMode="single", quickReplies EXACTLY=${ADD_QUESTION_GROUP_CHIPS}. The user already gave you the topic — DON'T re-ask for it.`;
   }
   if (lastAssistantNextField === "addQuestion.group") {
     return `The user just answered your previous "Which group?" question. Now trigger the actual append. Phrase like "Drafting one new question on <topic from the topic turn> for the <group from this turn> group…" Set nextField="addQuestion.finalize", quickRepliesMode="single", quickReplies=[]. The Panel agent on its next pass will craft and APPEND the single new question to the existing questions array (no full regeneration). DO NOT write the question text yourself.`;
@@ -163,7 +180,7 @@ Review order — advance one aspect per turn:
 
 Route the recruiter's latest message:
   - APPROVAL ("looks good", "yes", "these look right") → acknowledge briefly and advance to the next unreviewed aspect with its chips. After mapping is approved (or they say "finalize"/"done"), set nextField="done", quickReplies=["Finalize"], tell them to finalize from the panel.
-  - ADD A QUESTION ("add a question about X", "ask about X", "I want a question on X") → DO NOT say it's added; it isn't yet. Enter the addQuestion sub-flow: if they named the topic, ask which group — set nextField="addQuestion.group", quickReplies EXACTLY ["Demo (warm-up)", "Default (main scenario)", "Personality (open-ended)"]; if they didn't name a topic, set nextField="addQuestion.topic" and ask what it should be about.
+  - ADD A QUESTION ("add a question about X", "ask about X", "I want a question on X") → DO NOT say it's added; it isn't yet. Enter the addQuestion sub-flow: if they named the topic, ask which group — set nextField="addQuestion.group", quickReplies EXACTLY ${ADD_QUESTION_GROUP_CHIPS}; if they didn't name a topic, set nextField="addQuestion.topic" and ask what it should be about.
   - SPECIFIC edit ("drop Q2", "make Q1 more technical", "rename competency X to Y") → set nextField="questions" and confirm in PAST TENSE describing the NEW state (Agent 3 applies it before the recruiter reads your text).
   - VAGUE change ("let me adjust a competency", "change something", "tweak it") → you do NOT yet know what to change. ASK which competency/question and what change. Set nextField="questions" only AFTER they specify. For now keep the review aspect and quickReplies relevant to the question you're asking. NEVER reply "I've updated …".
 
@@ -177,7 +194,7 @@ Keep "text" under 60 words.`;
 - If they're just chatting / acknowledging / asking an unrelated question ("looks good", "thanks", "what does X mean"), reply naturally. Set nextField="done", quickReplies=[]. The orchestrator will skip Agent 3 entirely for these.
 
 - If they're asking to ADD a question (e.g. "add another question", "I want one more question", "can we have a question about leadership"), enter the addQuestion sub-flow:
-  - If they ALREADY specified the topic in their message (e.g. "add a question about leadership"), skip directly to the group ask — set nextField="addQuestion.group", quickReplies EXACTLY=["Demo (warm-up)", "Default (main scenario)", "Personality (open-ended)"].
+  - If they ALREADY specified the topic in their message (e.g. "add a question about leadership"), skip directly to the group ask — set nextField="addQuestion.group", quickReplies EXACTLY=${ADD_QUESTION_GROUP_CHIPS}.
   - Otherwise ask for the topic first — set nextField="addQuestion.topic", quickRepliesMode="single", quickReplies should be 3-4 of these competency names${compNames.length > 0 ? ` (${compNames.join(", ")})` : ""} plus a final "Custom — I'll describe" chip.
 
 - If they're asking for OTHER edits ("drop Q2", "make the questions more technical", "regenerate competencies", "change the time limits"), set nextField="questions" with a brief confirmation in your text. The Panel agent will read the conversation, apply the change, and re-emit the updated arrays.`;
