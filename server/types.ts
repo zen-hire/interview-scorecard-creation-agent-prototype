@@ -222,6 +222,36 @@ export interface DraftState {
    */
   seeded?: boolean;
   /**
+   * ZEN-368 — HOW this draft was entered, which decides who chooses the
+   * competencies. The governing principle is
+   * `job data → the recruiter → (never) AI guesses`:
+   *
+   *   - `"position"` (Flow B): born from a position; competencies are the
+   *     position's, inherited. Implies `seeded: true`.
+   *   - `"test-library"` (Flow A): born from the test library with no position
+   *     behind it. There is NO job data, so the RECRUITER is the source: the
+   *     agent ASKS which competencies to measure and the recruiter picks (or
+   *     creates). The anchor starts `[]` — the model may never author the set.
+   *   - `undefined` (bare): this repo's own smoke/canned-scenario drafts and
+   *     the dead-end standalone client. ZEN-322 AC5 deliberately lets these
+   *     generate unconstrained (with a warning); Flow A does NOT change that.
+   */
+  entry?: "position" | "test-library";
+  /**
+   * ZEN-368 — the company's competency catalog, sent by the position app when
+   * a test-library draft is created (names + descriptions + categories, no
+   * ids needed). It exists so the CHAT agent can honour "offer the closest
+   * existing competencies, explained from their descriptions" when the
+   * recruiter asks for something the library does not have — without this
+   * service gaining database access (still a black box; the catalog is data
+   * on the wire, like the seed). Absent on position-seeded and bare drafts.
+   */
+  competencyCatalog?: Array<{
+    name: string;
+    description?: string;
+    category?: string;
+  }>;
+  /**
    * ZEN-322 AC1/AC5 — the competency names this scorecard is ALLOWED to carry,
    * as lowercased name-keys. The anchor the inherited-set guard validates against.
    *

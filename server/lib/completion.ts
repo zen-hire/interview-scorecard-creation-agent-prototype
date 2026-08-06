@@ -101,24 +101,46 @@ export function computeCompletion(fields: PartialScorecard): {
   };
 }
 
-// Order the chat agent walks through. Notice `competencies` is NOT here:
-// the bot doesn't ask the recruiter to pick competencies — Agent 3 emits
-// the full set (competencies + questions + mapping) in one shot when
-// the chat agent's `questions` trigger turn fires. `competencies` is
-// still in REQUIRED_FIELDS (gates Continue) but not in the ask flow.
-export const ASK_PRIORITY_ORDER: readonly RequiredField[] = [
-  "name",
-  "role",
-  "interviewType",
-  "totalTimeLimit",
-  "questions",
-];
+// ZEN-368 AC1 — the ask order DEPENDS ON WHERE THE DRAFT ENTERED.
+//
+// `competencies` used to be left out of the ask order entirely, "because the
+// bot doesn't ask the recruiter to pick competencies — Agent 3 emits the full
+// set in one shot". That reasoning belonged to the era when the AI picked the
+// competencies. It no longer does (the governing principle is
+// `job data → the recruiter → (never) AI guesses`), so each entry point gets
+// its own answer to "who chooses?":
+//
+//   - position entry (Flow B): the POSITION chose. Competencies are inherited,
+//     so there is still nothing to ask — asking would invite the recruiter to
+//     re-litigate what their own job data already settled. (AC7)
+//   - test-library entry (Flow A): NOBODY has chosen yet, and without an ask
+//     step the agent would reach question generation with an empty set. The
+//     RECRUITER picks, so `competencies` sits in the ask order right before
+//     the questions trigger. (AC1)
+//   - bare drafts (this repo's smoke/canned-scenario tests): keep the old
+//     behaviour — no ask step, generation warns (ZEN-322 AC5). Their turn
+//     sequences are baked into the canned scenarios; an ask step would break
+//     them for no product gain.
+export function askPriorityOrderFor(
+  entry: "position" | "test-library" | undefined,
+): readonly RequiredField[] {
+  return entry === "test-library"
+    ? ["name", "role", "interviewType", "totalTimeLimit", "competencies", "questions"]
+    : ["name", "role", "interviewType", "totalTimeLimit", "questions"];
+}
+
+// The entry-less order, kept for callers that predate ZEN-368 (and for bare
+// drafts, whose order it still is).
+export const ASK_PRIORITY_ORDER: readonly RequiredField[] = askPriorityOrderFor(undefined);
 
 // Retained for backwards-compat with code that still references PRIORITY_ORDER.
 export const PRIORITY_ORDER: readonly RequiredField[] = ASK_PRIORITY_ORDER;
 
-export function nextRequiredField(fields: PartialScorecard): RequiredField | "done" {
-  for (const f of ASK_PRIORITY_ORDER) {
+export function nextRequiredField(
+  fields: PartialScorecard,
+  entry?: "position" | "test-library",
+): RequiredField | "done" {
+  for (const f of askPriorityOrderFor(entry)) {
     if (!isRequiredFieldFilled(f, getRequiredFieldValue(fields, f))) return f;
   }
   // All ask-order fields filled. If competencies somehow ended up empty

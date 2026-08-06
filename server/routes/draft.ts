@@ -22,13 +22,22 @@ draftRouter.post("/", (req, res) => {
     extractedFields?: unknown;
     openingMessage?: unknown;
     flowMode?: unknown;
+    entry?: unknown;
+    competencyCatalog?: unknown;
   };
   const mode =
     body.mode === "upload" || body.mode === "template" ? body.mode : "chat";
   const flowMode: "quick" | "guided" =
     body.flowMode === "guided" ? "guided" : "quick";
+  // ZEN-368 — a test-library draft (Flow A) has no field seed, but it is not
+  // bare either: it carries the entry marker (which anchors the competency set
+  // to the recruiter's future picks) and the company's competency catalog
+  // (which lets the chat agent handle "add persuasion" against what actually
+  // exists). See CONTRACT.md in the position repo for the wire shape.
+  const entry: "test-library" | undefined =
+    body.entry === "test-library" ? "test-library" : undefined;
   const seed =
-    body.extractedFields || body.openingMessage
+    body.extractedFields || body.openingMessage || entry
       ? {
           extractedFields:
             body.extractedFields && typeof body.extractedFields === "object"
@@ -39,13 +48,20 @@ draftRouter.post("/", (req, res) => {
               ? (body.openingMessage as never)
               : undefined,
           flowMode,
+          entry,
+          competencyCatalog: Array.isArray(body.competencyCatalog)
+            ? (body.competencyCatalog as never)
+            : undefined,
         }
       : undefined;
   const draft = draftStore.create(mode, seed);
   void logEvent(draft.draftId, "draft-created", {
     mode: draft.mode,
     userId: draft.userId,
-    seeded: Boolean(seed),
+    // The draft's own resolved flags, not `Boolean(seed)` — a test-library
+    // draft passes a seed object but is NOT position-seeded (ZEN-368).
+    seeded: draft.seeded === true,
+    entry: draft.entry ?? null,
   });
 
   // ZEN-322 — record what was actually inherited from the position. This is the

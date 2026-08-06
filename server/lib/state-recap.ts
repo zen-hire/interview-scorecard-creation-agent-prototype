@@ -40,7 +40,9 @@ function isFilled(v: unknown): boolean {
 
 export function buildStateRecap(draft: DraftState): string {
   const { filled, missing } = computeCompletion(draft.extractedFields);
-  const next = nextRequiredField(draft.extractedFields);
+  // ZEN-368 — the ask order depends on the entry: a test-library draft gets a
+  // competencies ask step; a position draft inherits and is never asked.
+  const next = nextRequiredField(draft.extractedFields, draft.entry);
   const guided = draft.flowMode === "guided";
 
   const filledLine =
@@ -67,7 +69,7 @@ export function buildStateRecap(draft: DraftState): string {
     // here just hands control over.
     nextTurnInstruction = renderPostGenerationInstruction(draft);
   } else {
-    nextTurnInstruction = renderNextFieldInstruction(next, guided);
+    nextTurnInstruction = renderNextFieldInstruction(next, guided, draft.entry);
   }
 
   const company = draft.extractedFields.scorecardContext;
@@ -78,7 +80,7 @@ Hiring at: ${company.name}${company.industry ? ` · ${company.industry}` : ""}${
 ${company.description ? `About: ${company.description}\n` : ""}`
     : "";
 
-  return `${companyBlock}# Current scorecard state (system note — authoritative, follow strictly)
+  return `${companyBlock}${renderCompetencyLibraryBlock(draft)}# Current scorecard state (system note — authoritative, follow strictly)
 
 Already filled: ${filledLine}.
 Still missing (required): ${missingLine}.
@@ -86,9 +88,42 @@ ${manualEditBlock}
 ${nextTurnInstruction}`;
 }
 
+/**
+ * ZEN-368 — the company's competency library, injected for TEST-LIBRARY drafts
+ * only. It is what lets the chat agent handle "add persuasion" honestly when
+ * no such competency exists: it can see what DOES exist, offer the closest
+ * matches explained from their descriptions, and offer creation — instead of
+ * pretending, or silently letting the guard strip the name. (Provisional
+ * mechanism — approved 2026-08-06 with a note that it may be reworked; the
+ * chat prompt's "test-library competency requests" section is the other half.)
+ *
+ * Position drafts don't get this block: their competency universe is the
+ * position's own set, not the library (competencies are managed on the
+ * position — ZEN-322).
+ */
+function renderCompetencyLibraryBlock(draft: DraftState): string {
+  if (draft.entry !== "test-library") return "";
+  const catalog = draft.competencyCatalog ?? [];
+  if (catalog.length === 0) return "";
+  const lines = catalog
+    .map(
+      (c) =>
+        `- ${c.name}${c.category ? ` (${c.category})` : ""}${c.description ? ` — ${c.description}` : ""}`,
+    )
+    .join("\n");
+  return `# Competency library (system-supplied — the ONLY competencies this test may measure)
+
+The recruiter picks from this library (or creates a new entry via the panel). Never invent a competency that is not on it, and never add one to the scorecard yourself. When the recruiter names one that is not on this list, follow the "test-library competency requests" rule in your system prompt: offer the closest existing entries from THIS list, then a Create chip.
+
+${lines}
+
+`;
+}
+
 function renderNextFieldInstruction(
   next: RequiredField,
   guided: boolean,
+  entry?: DraftState["entry"],
 ): string {
   switch (next) {
     case "name":
@@ -100,10 +135,17 @@ function renderNextFieldInstruction(
     case "totalTimeLimit":
       return 'Your next turn MUST ask about: totalTimeLimit. Phrase it like "How long should the whole interview take? (we\'ll budget per question from this)". Chips MUST be EXACTLY ["5 min", "10 min", "15 min", "30 min"]. Set quickRepliesMode="single", nextField="totalTimeLimit". The Panel agent parses chips into seconds.';
     case "competencies":
-      // This branch is unreachable in the new ASK_PRIORITY_ORDER (which
-      // skips competencies), but kept for defensive completeness. If we
-      // somehow land here, fall through to the questions trigger so
-      // Agent 3 generates competencies + questions together.
+      // ZEN-368 AC1/AC2 — the ask step. Reached only on a test-library draft
+      // (Flow A), whose ask order includes `competencies`: nobody has chosen
+      // the set yet, and the agent must ASK, never propose. The recruiter
+      // picks in the panel that appears under the chat — which is why there
+      // are NO quickReplies: a chip would be a proposal.
+      if (entry === "test-library") {
+        return 'Your next turn MUST ask about: competencies. Ask which competencies this preinterview test should measure — e.g. "Which competencies should this test measure? Pick from your library below, or create one if nothing fits." You may remind them the role only shapes how questions are phrased. Set nextField="competencies", quickRepliesMode="single", quickReplies=[] — NEVER suggest, list or pre-pick any competency, in chips or in text. The recruiter picks in the panel under the chat; a picker is shown to them automatically.';
+      }
+      // Any other entry landing here is defensive-only (their ask orders skip
+      // competencies): fall through to the questions trigger so Agent 3
+      // generates competencies + questions together, as before ZEN-368.
       return renderQuestionsTriggerInstruction(guided);
     case "questions":
       return renderQuestionsTriggerInstruction(guided);

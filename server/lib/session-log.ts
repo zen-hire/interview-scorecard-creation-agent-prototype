@@ -75,6 +75,14 @@ export type SessionEventType =
    * never was.
    */
   | "competency.restored"
+  // ---- ZEN-368 Flow A (test-library entry) events ----
+  /** info — the ask step fired: the agent asked which competencies to measure. */
+  | "flowA.competencies.asked"
+  /** info — the recruiter completed a pick; the anchor learned their choice. */
+  | "flowA.competencies.picked"
+  // (flowA.competency.no_match and flowA.competency.created are emitted on the
+  //  position-app side — the picker and the catalog live there, this service
+  //  never sees a search happen. Recorded here so nobody hunts for them.)
   // ---- ZEN-332 speech-processing policy events ----
   /**
    * warn — a position competency was assigned to a speech-processing question

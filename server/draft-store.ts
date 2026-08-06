@@ -69,6 +69,11 @@ class DraftStore {
         nextField?: string;
       };
       flowMode?: "quick" | "guided";
+      /** ZEN-368 — see DraftState.entry. Defaults to "position" when a field
+       *  seed is present (every pre-existing caller is the position seam). */
+      entry?: "position" | "test-library";
+      /** ZEN-368 — see DraftState.competencyCatalog. Test-library drafts only. */
+      competencyCatalog?: DraftState["competencyCatalog"];
     },
   ): DraftState {
     const now = new Date().toISOString();
@@ -106,6 +111,14 @@ class DraftStore {
       nextField: "name",
     };
 
+    // ZEN-368 — resolve the entry. Every pre-existing caller that sends a field
+    // seed is the position seam, so a field seed without an explicit entry
+    // stays "position"; an explicit "test-library" is Flow A; anything else
+    // (bare POST {} — smoke tests, the standalone client) has no entry at all.
+    const entry: DraftState["entry"] =
+      seed?.entry ??
+      (seed?.extractedFields !== undefined ? "position" : undefined);
+
     const draft: DraftState = {
       draftId: randomUUID(),
       userId: "prototype-user",
@@ -126,12 +139,24 @@ class DraftStore {
       isComplete: false,
       totalLlmCostCents: 0,
       // ZEN-322 AC5 — remember HOW this draft was born. See DraftState.seeded.
-      seeded: Boolean(seed),
+      // ZEN-368 sharpened this: "seeded" means born FROM A POSITION, which is
+      // now exactly `entry === "position"` — a test-library draft is not
+      // seeded (nothing was inherited), it is ANCHORED (see below).
+      seeded: entry === "position",
+      ...(entry !== undefined ? { entry } : {}),
+      ...(seed?.competencyCatalog !== undefined
+        ? { competencyCatalog: seed.competencyCatalog }
+        : {}),
       // ZEN-322 AC1 — freeze the inherited set NOW, while it is still exactly
-      // what the position sent. `undefined` on an unseeded draft (nothing to
+      // what the position sent. `undefined` on a bare draft (nothing to
       // inherit); `[]` on a seeded draft that arrived empty, which is what makes
       // the refusal stick on every later turn. See DraftState.inheritedCompetencyKeys.
-      ...(seed
+      //
+      // ZEN-368 — a TEST-LIBRARY draft starts with the anchor `[]` on purpose:
+      // same mechanism, different author. The model may never write the set;
+      // the recruiter's PICKS (a manual panel edit → patchField) are what
+      // extend the anchor, exactly as a hand-added competency does on Flow B.
+      ...(entry === "position"
         ? {
             inheritedCompetencyKeys: competencyKeysOf(extractedFields.competencies),
             // The records behind those keys, so a competency the recruiter
@@ -142,7 +167,9 @@ class DraftStore {
               extractedFields.competencies,
             ),
           }
-        : {}),
+        : entry === "test-library"
+          ? { inheritedCompetencyKeys: [], inheritedCompetencies: [] }
+          : {}),
       flowMode: seed?.flowMode ?? "quick",
       createdAt: now,
       updatedAt: now,
@@ -346,6 +373,16 @@ class DraftStore {
         draft.inheritedCompetencies,
         draft.extractedFields.competencies,
       );
+      // ZEN-368 — on a test-library draft this manual write IS the pick step:
+      // the recruiter choosing what the test measures. The anchor above just
+      // learned their choice; record the moment, because after this the set is
+      // indistinguishable from any other scorecard state.
+      if (draft.entry === "test-library") {
+        void logEvent(id, "flowA.competencies.picked", {
+          draftId: id,
+          count: (draft.extractedFields.competencies ?? []).length,
+        });
+      }
     }
     draft.lastManualEdit = {
       field,

@@ -435,6 +435,18 @@ export async function runChatTurn(
     !scorecardLooksGenerated(draftAfterAssistant.extractedFields);
   const isAddQuestionFinalizeTrigger =
     chatResult.meta.nextField === "addQuestion.finalize";
+  // ZEN-368 — record the ask step actually firing (Flow A's defining turn).
+  if (
+    chatResult.meta.nextField === "competencies" &&
+    draftAfterAssistant.entry === "test-library"
+  ) {
+    void logEvent(draftId, "flowA.competencies.asked", {
+      draftId,
+      roleContext: typeof draftAfterAssistant.extractedFields.role === "string" &&
+        draftAfterAssistant.extractedFields.role.trim().length > 0,
+    });
+  }
+
   if (isInitialGenerationTrigger || isAddQuestionFinalizeTrigger) {
     // ZEN-322 AC5 — the competency gate, checked before a single token is spent.
     const gate = checkCompetencyGate(draftAfterAssistant);
@@ -442,8 +454,13 @@ export async function runChatTurn(
       emit({
         type: "error",
         message:
-          "I can't draft this scorecard yet — it arrived without any competencies. " +
-          "Competencies come from the position, so please add them there and start the scorecard again.",
+          draftAfterAssistant.entry === "test-library"
+            ? // ZEN-368 AC6 — Flow A cannot generate on an empty set, but the
+              // copy must send the recruiter to the PICK step, not to a
+              // position that does not exist.
+              "I can't draft the questions yet — first pick which competencies this test should measure (or create new ones) in the picker under the chat."
+            : "I can't draft this scorecard yet — it arrived without any competencies. " +
+              "Competencies come from the position, so please add them there and start the scorecard again.",
         // Not an LLM failure, and the SSE contract has no non-agent bucket — so
         // it follows the same convention the missing-draft case above already
         // uses: the generic code, attributed to the surface it happened on.
@@ -565,32 +582,41 @@ export async function runChatTurn(
  */
 function checkCompetencyGate(draft: DraftState): { refuse: boolean } {
   const seeded = draft.seeded === true;
+  // ZEN-368 AC6 — a test-library draft is ANCHORED like a seeded one (the
+  // anchor starts empty and the recruiter's picks fill it), and it refuses to
+  // generate on an empty set for the same reason: falling back to invention
+  // would produce a scorecard measuring what a model guessed, which is worse
+  // than no scorecard because it looks finished. "Empty" here is a NORMAL
+  // state (the recruiter simply hasn't picked yet — the ask step precedes
+  // generation in the ask order), so the refusal gates generation, not entry.
+  const anchored = seeded || draft.entry === "test-library";
   const anchor = draft.inheritedCompetencyKeys;
 
-  // On a seeded draft the ANCHOR decides, not `extractedFields.competencies`.
+  // On an anchored draft the ANCHOR decides, not `extractedFields.competencies`.
   // Reading the live array here is what let the refusal be bypassed: it fired on
   // turn 2, the model authored four competencies on turn 3, and by turn 4 the
   // array was non-empty so the gate cheerfully stood down — using the model's
   // own invention as proof that inheritance had happened.
-  const hasInherited =
-    seeded && anchor !== undefined
+  const hasCompetencies =
+    anchored && anchor !== undefined
       ? anchor.length > 0
       : Array.isArray(draft.extractedFields.competencies) &&
         draft.extractedFields.competencies.some(
           (c) => typeof c?.name === "string" && c.name.trim().length > 0,
         );
-  if (hasInherited) return { refuse: false };
+  if (hasCompetencies) return { refuse: false };
 
   console.warn(
-    `[orchestrator] generation attempted with no competencies (seeded=${seeded})` +
-      (seeded ? " — refusing" : " — allowing, unseeded draft"),
+    `[orchestrator] generation attempted with no competencies (seeded=${seeded}, entry=${draft.entry ?? "bare"})` +
+      (anchored ? " — refusing" : " — allowing, bare draft"),
   );
   void logEvent(draft.draftId, "competencies.missing", {
     draftId: draft.draftId,
     seeded,
-    refused: seeded,
+    entry: draft.entry ?? null,
+    refused: anchored,
   });
-  return { refuse: seeded };
+  return { refuse: anchored };
 }
 
 // Heuristic: has Agent 3 already produced a full scorecard? Used to avoid

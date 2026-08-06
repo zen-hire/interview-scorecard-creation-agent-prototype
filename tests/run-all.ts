@@ -17,6 +17,8 @@ const cmds: { name: string; args: string[] }[] = [
   { name: "competency restore: undo vs invention, demo-question constraint", args: ["tests/competency-restore.test.ts"] },
   // ZEN-332 — the speech-processing group is system-supplied. Pure + chokepoint, no network.
   { name: "speech-processing policy: no authoring, no competency spend", args: ["tests/speech-processing.test.ts"] },
+  // ZEN-368 — Flow A: the agent asks, the recruiter picks. Stubbed, no network.
+  { name: "flow A ask step: entry, anchor, refusal, pick", args: ["tests/flow-a-ask-step.test.ts"] },
   // ---- everything below here spends real money ----
   { name: "canned scenarios (LLM)", args: ["tests/canned-scenarios.test.ts"] },
 ];
