@@ -20,8 +20,8 @@ Targets the production "preinterview test" shape. Each scorecard has:
 ## Architecture
 
 ```
-client/           Vite + React + TS + Tailwind (port 5173)
-server/           Node + Express + TS (port 3001) — AssemblyAI LLM Gateway routing
+client/           Vite + React + TS + Tailwind (port 5183) — standalone preview, a DEAD END (canon UI is the position app's ScorecardPanel)
+server/           Node + Express + TS (port 3002) — the shared interview service; AssemblyAI LLM Gateway routing
 ```
 
 Same three agents as position-creation: Chat (Agent 1, streaming), Panel Extractor (Agent 3, per-turn JSON), Final Extractor (Agent 2, one-shot at finalize).
@@ -31,8 +31,8 @@ Same three agents as position-creation: Chat (Agent 1, streaming), Panel Extract
 ```pwsh
 npm install
 npm run dev
-#   server:  http://localhost:3001
-#   client:  http://localhost:5173
+#   server:  http://localhost:3002   (the port the position app's seam expects)
+#   client:  http://localhost:5183
 ```
 
 ## Models

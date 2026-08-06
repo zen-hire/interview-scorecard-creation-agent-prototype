@@ -3,7 +3,6 @@
 import { Router } from "express";
 import { draftStore } from "../draft-store.js";
 import { logEvent } from "../lib/session-log.js";
-import { generateJobDescription } from "../agents/job-description-agent.js";
 
 export const draftRouter = Router();
 
@@ -25,8 +24,9 @@ draftRouter.post("/", (req, res) => {
     entry?: unknown;
     competencyCatalog?: unknown;
   };
-  const mode =
-    body.mode === "upload" || body.mode === "template" ? body.mode : "chat";
+  // ZEN-318 — "upload" is gone with the JD-upload path (position-specific);
+  // a scorecard draft is born from chat or a template.
+  const mode = body.mode === "template" ? body.mode : "chat";
   const flowMode: "quick" | "guided" =
     body.flowMode === "guided" ? "guided" : "quick";
   // ZEN-368 — a test-library draft (Flow A) has no field seed, but it is not
@@ -151,43 +151,6 @@ draftRouter.patch("/:id", (req, res) => {
   res.json(updated);
 });
 
-// Generate a polished candidate-facing job description from the current
-// extractedFields. Called by the FinalizeConfirmModal's "Job Description" tab.
-//
-// Body shape (all optional):
-//   { style?: JDStyleId, customPrompt?: string, refinement?: string }
-//
-// Server validates `style` against the known set; if absent or unknown,
-// the agent falls back to DEFAULT_JD_STYLE. `customPrompt` is required
-// when `style === "custom"` (the agent enforces this and returns 502
-// otherwise). `refinement` is appended to the user message — used by
-// the refinement quick-reply chips after a JD has rendered.
-draftRouter.post("/:id/job-description", async (req, res) => {
-  const draft = draftStore.get(req.params.id);
-  if (!draft) {
-    res.status(404).json({ error: "Draft not found" });
-    return;
-  }
-  const body = (req.body ?? {}) as {
-    style?: unknown;
-    customPrompt?: unknown;
-    refinement?: unknown;
-  };
-  const result = await generateJobDescription(draft.extractedFields, {
-    style: typeof body.style === "string" ? (body.style as never) : undefined,
-    customPrompt:
-      typeof body.customPrompt === "string" ? body.customPrompt : undefined,
-    refinement:
-      typeof body.refinement === "string" ? body.refinement : undefined,
-  });
-  if (!result.ok || !result.jd) {
-    res.status(502).json({ error: result.error ?? "Failed to generate" });
-    return;
-  }
-  res.json({
-    jd: result.jd,
-    latencyMs: result.diag.latencyMs,
-    model: result.diag.model,
-    style: result.diag.style,
-  });
-});
+// ZEN-318 — `POST /:id/job-description` is GONE with the job-advert generator
+// (a scorecard tool has no job-ad copy to write). Noted so a 404 here reads
+// as removal, not breakage.

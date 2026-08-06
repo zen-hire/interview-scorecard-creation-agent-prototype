@@ -41,10 +41,8 @@ export const MODELS = {
   // fully generated.
   panel: process.env.PANEL_MODEL ?? "claude-sonnet-4-6",
   final: process.env.FINAL_MODEL ?? "claude-sonnet-4-6",
-  // Polished job-description generation for the confirm modal — not
-  // currently used in the scorecard wizard (the JD generator is stubbed).
-  // Moved off gpt-4.1 for the same reason as `chat` above.
-  jobDescription: process.env.JD_MODEL ?? "gpt-5.1",
+  // (The `jobDescription` model entry left with the job-advert generator —
+  // position-specific, removed by ZEN-318.)
 } as const;
 
 /**

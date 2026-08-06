@@ -3,9 +3,9 @@
 // the prototype, the default is hardcoded but overridable via env vars so
 // you can quickly try different scenarios without code changes.
 
-import type { CompanyContext } from "../types.js";
+import type { ScorecardContext } from "../types.js";
 
-const DEFAULT_COMPANY: CompanyContext = {
+const DEFAULT_COMPANY: ScorecardContext = {
   id: "stub-co-zenhire",
   name: "ZenHire",
   industry: "Recruitment SaaS",
@@ -14,7 +14,7 @@ const DEFAULT_COMPANY: CompanyContext = {
     "AI-first recruitment platform helping companies hire faster through chat-based position setup and structured candidate evaluation. Headquartered in Berlin.",
 };
 
-export function loadCompanyContext(): CompanyContext {
+export function loadCompanyContext(): ScorecardContext {
   return {
     id: process.env.COMPANY_ID ?? DEFAULT_COMPANY.id,
     name: process.env.COMPANY_NAME ?? DEFAULT_COMPANY.name,
@@ -24,7 +24,7 @@ export function loadCompanyContext(): CompanyContext {
   };
 }
 
-export function formatCompanyContextLine(c: CompanyContext): string {
+export function formatCompanyContextLine(c: ScorecardContext): string {
   const bits = [c.name, c.industry, c.sizeRange ? `${c.sizeRange} employees` : null].filter(
     Boolean,
   );

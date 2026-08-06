@@ -330,12 +330,6 @@ export const REQUIRED_FIELD_PATHS: Record<RequiredField, string> = {
   questions: "questions",
 };
 
-// ---------- aliases for backward-compat with code copied from position-creation ----------
-
-// Some imports in the cloned codebase reference `PartialPosition`. Alias
-// to PartialScorecard so they keep compiling without a rename pass.
-// Strip these aliases out once the codebase is fully scorecard-native.
-export type PartialPosition = PartialScorecard;
-// CompanyContext (used by company-context.ts) is the same shape as
-// ScorecardContext — alias for compat.
-export type CompanyContext = ScorecardContext;
+// (The `PartialPosition` / `CompanyContext` backward-compat aliases from the
+// position-creation fork were stripped by ZEN-318 — the codebase is
+// scorecard-native now.)

@@ -7,12 +7,6 @@ import { draftStore } from "./draft-store.js";
 import { draftRouter } from "./routes/draft.js";
 import { chatRouter } from "./routes/chat.js";
 import { finalizeRouter } from "./routes/finalize.js";
-import { extractJdRouter } from "./routes/extract-jd.js";
-import {
-  JD_STYLES,
-  getStylePrompt,
-  type JDStyleId,
-} from "./prompts/job-description-styles.js";
 import {
   configuredModels,
   probeModels,
@@ -75,27 +69,16 @@ app.get("/api/health", async (_req, res) => {
   }
 });
 
-// Static config: returns the system prompt for each preset JD style.
-// The FinalizeConfirmModal fetches this once on open so the user can
-// preview/edit the prompt before generation. 'custom' is omitted —
-// the client supplies the entire prompt in that case.
-app.get("/api/jd-style-prompts", (_req, res) => {
-  const prompts: Record<string, string> = {};
-  for (const meta of JD_STYLES) {
-    if (meta.id === "custom") continue;
-    const p = getStylePrompt(meta.id as Exclude<JDStyleId, "custom">);
-    if (p) prompts[meta.id] = p;
-  }
-  res.json({ prompts });
-});
-
+// ZEN-318 — `/api/jd-style-prompts` and `/api/extract-jd` are GONE, with the
+// job-advert generator and the position-shaped JD extractor behind them
+// (position-specific fork leftovers on a scorecard service). Noted here so a
+// 404 on either reads as removal, not breakage.
 app.use("/api/draft", draftRouter);
 app.use("/api/chat", chatRouter);
 app.use("/api/finalize", finalizeRouter);
-app.use("/api/extract-jd", extractJdRouter);
 
 // touch to trigger tsx reload on env change
-const port = Number(process.env.PORT ?? 3001);
+const port = Number(process.env.PORT ?? 3002);
 app.listen(port, () => {
   const models = configuredModels();
   console.log(`[server] listening on http://localhost:${port}`);

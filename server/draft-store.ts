@@ -3,7 +3,7 @@
 
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { DraftState, PartialPosition } from "./types.js";
+import { DraftState, PartialScorecard } from "./types.js";
 import { computeCompletion } from "./lib/completion.js";
 import { loadCompanyContext } from "./lib/company-context.js";
 import {
@@ -53,16 +53,15 @@ class DraftStore {
   /**
    * Create a new draft.
    *
-   * If `seed.extractedFields` is provided (JD-upload path), those fields are
-   * merged into the base extractedFields and the static seeded greeting is
-   * replaced with `seed.openingMessage` (typically generated from the gaps
-   * the extractor couldn't fill). Without `seed`, the chat path opens with
-   * the generic "What's the job title?" greeting.
+   * If `seed.extractedFields` is provided (the position seam), those fields
+   * are merged into the base extractedFields and the static greeting is
+   * replaced with `seed.openingMessage`. Without `seed`, the chat path opens
+   * with the generic scorecard greeting.
    */
   create(
-    mode: "chat" | "upload" | "template" = "chat",
+    mode: "chat" | "template" = "chat",
     seed?: {
-      extractedFields?: PartialPosition;
+      extractedFields?: PartialScorecard;
       openingMessage?: {
         content: string;
         quickReplies?: string[];
@@ -81,7 +80,7 @@ class DraftStore {
     // Scorecard's scorecardContext (the system-supplied company info) is
     // populated here, not asked from the recruiter. The recruiter sees it
     // as a read-only badge in the UI.
-    const baseFields: PartialPosition = {
+    const baseFields: PartialScorecard = {
       scorecardContext: loadCompanyContext(),
     };
     // ZEN-330: normalize the seeded competencies at the seam, so the rest of the
@@ -220,7 +219,7 @@ class DraftStore {
    * nothing, it only re-attaches server-held identity to names the anchor was
    * always going to allow.
    */
-  setExtractedFields(id: string, fields: PartialPosition): DraftState | undefined {
+  setExtractedFields(id: string, fields: PartialScorecard): DraftState | undefined {
     const draft = this.store.get(id);
     if (!draft) return undefined;
 

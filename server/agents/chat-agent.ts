@@ -58,25 +58,21 @@ export interface RunChatAgentArgs {
   turnIdx?: number;
 }
 
+// ZEN-318 — scorecard-native fallbacks. The fork's copies asked about hiring
+// limits, salary and education — position fields a scorecard never has; the
+// map now mirrors the scorecard ask order (plus the sub-flow states).
 const FALLBACK_QUESTIONS: Record<string, string> = {
-  name: "Got it. What's the job title?",
-  hiringLimit: "Got it. How many people are you hiring for this role?",
-  employmentType:
-    "Is this full-time, part-time, contract, temporary, or an internship?",
-  workingFrom: "On-site, remote, or hybrid?",
-  location: "Which city will this role be based in?",
-  industry: "What industry is this in — Tech, Healthcare, Finance…?",
-  workExperience: "How many years of experience are required for this role?",
-  education: "What's the minimum education level required?",
-  skills: "And what are the key skills needed for this role?",
-  salary:
-    "Want to publish a salary range for this role, or keep it private?",
-  licenses: "Any specific licenses or certifications required?",
-  reportsTo: "Who will this person report to?",
-  keyResponsibilities: "What are the key day-to-day responsibilities?",
-  successCriteria: "What does success look like in this role at 6–12 months?",
-  jobSummary: "Want a short 1–2 sentence summary for the job listing?",
-  done: "All set — you can keep refining the pills, or hit Continue when ready.",
+  name: "Got it. What should we call this scorecard?",
+  role: "What role is this test for? (It shapes how questions are phrased.)",
+  interviewType: "Is this an async audio or async video interview?",
+  totalTimeLimit: "How long should the whole interview take?",
+  competencies:
+    "Which competencies should this test measure? Pick from your library below, or create one if nothing fits.",
+  questions: "Got it — drafting your full scorecard now.",
+  "addQuestion.topic": "What should this question be about?",
+  "addQuestion.group": "Which group should this question go in?",
+  "addQuestion.finalize": "Drafting that question now…",
+  done: "All set — keep refining in the panel, or hit Continue when ready.",
 };
 
 export async function runChatAgent(args: RunChatAgentArgs): Promise<ChatAgentResult> {
