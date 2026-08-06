@@ -16,6 +16,7 @@ import {
   normalizeLlmError,
   SseErrorAgent,
 } from "./lib/llm-errors.js";
+import { toAtsSaveScorecardPayload } from "./lib/ats-payload.js";
 import { resolveInheritedSet } from "./lib/competency.js";
 import { enforceDemoQuestion } from "./lib/demo-question.js";
 import {
@@ -770,5 +771,10 @@ export async function finalizeDraft(draftId: string) {
     status: 200,
     positionId: `pos_${draft.draftId.slice(0, 8)}`,
     finalJson: result.json,
+    // ZEN-323 — the body Phase B actually POSTs to the ATS's save door
+    // (the fixed-up SaveScorecardTestDto; see lib/ats-payload.ts and
+    // docs/ats-contract-gaps.md). `finalJson` stays the internal working
+    // shape the UIs render; this is the wire artifact.
+    atsPayload: toAtsSaveScorecardPayload(result.json, { draftId }),
   };
 }

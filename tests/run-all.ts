@@ -25,6 +25,8 @@ const cmds: { name: string; args: string[] }[] = [
   { name: "demo question: fixed text, exactly one, measures nothing", args: ["tests/demo-question.test.ts"] },
   // ZEN-321 — total time counts preparation time. Pure arithmetic, no network.
   { name: "time budget: prep-inclusive total, shrink floors, drop order", args: ["tests/time-budget.test.ts"] },
+  // ZEN-323 — the ATS-shaped save payload. Pure mapping + ajv, no network.
+  { name: "ATS payload: door fields, extensions, schema tripwire", args: ["tests/ats-payload.test.ts"] },
   // ---- everything below here spends real money ----
   { name: "canned scenarios (LLM)", args: ["tests/canned-scenarios.test.ts"] },
 ];

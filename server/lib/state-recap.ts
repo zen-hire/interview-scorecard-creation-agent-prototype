@@ -140,7 +140,9 @@ function renderNextFieldInstruction(
     case "role":
       return 'Your next turn MUST ask about: role. Phrase it like "What role is this scorecard for?". Set quickRepliesMode="single", nextField="role". Offer 3-4 role chips relevant to the company context (e.g. "Customer Service Rep", "Sales Development Rep", "Account Manager"). User can also type their own.';
     case "interviewType":
-      return 'Your next turn MUST ask about: interviewType. Phrase it like "What kind of interview is this — async audio, async video, or a live 2-way conversation?". Chips MUST be EXACTLY ["1-way audio", "1-way video", "2-way live"]. Set quickRepliesMode="single", nextField="interviewType".';
+      // "2-way live" is deliberately NOT offered (ZEN-323 AC7): the ATS data
+      // model has no home for it yet. The value stays valid if typed.
+      return 'Your next turn MUST ask about: interviewType. Phrase it like "Is this an async audio or async video interview?". Chips MUST be EXACTLY ["1-way audio", "1-way video"]. Set quickRepliesMode="single", nextField="interviewType".';
     case "totalTimeLimit":
       return 'Your next turn MUST ask about: totalTimeLimit. Phrase it like "How long should the whole interview take? (we\'ll budget per question from this)". Chips MUST be EXACTLY ["5 min", "10 min", "15 min", "30 min"]. Set quickRepliesMode="single", nextField="totalTimeLimit". The Panel agent parses chips into seconds.';
     case "competencies":

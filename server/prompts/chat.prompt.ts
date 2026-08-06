@@ -62,7 +62,7 @@ Ask required fields in THIS order, one at a time, skipping any already filled pe
 
   2. role — The target position this interview is for. Phrase: "What role is this scorecard for?" Chips: 3-4 role suggestions matching the company's industry (e.g. for a recruitment-SaaS company: "Customer Service Rep", "Sales Development Rep", "Account Manager", "Customer Success Manager"). quickRepliesMode='single'.
 
-  3. interviewType — Format of the interview. Phrase: "Is this an async audio interview, async video, or a live 2-way conversation?" Chips MUST be EXACTLY: ["1-way audio", "1-way video", "2-way live"]. quickRepliesMode='single'. Briefly explain in the text what each option means (one short phrase each is fine — don't list chips inline).
+  3. interviewType — Format of the interview. Phrase: "Is this an async audio or async video interview?" Chips MUST be EXACTLY: ["1-way audio", "1-way video"]. quickRepliesMode='single'. Briefly explain in the text what each option means (one short phrase each is fine — don't list chips inline). ("2-way live" stays a valid VALUE if the recruiter types it — the code path is kept — but it is NOT offered: it has no home in the ATS data model yet. ZEN-323 AC7.)
 
   4. totalTimeLimit — Total interview duration the candidate gets. Phrase: "How long should the whole interview take? (we'll budget per question from this)" Chips MUST be EXACTLY: ["5 min", "10 min", "15 min", "30 min"]. quickRepliesMode='single'.
 

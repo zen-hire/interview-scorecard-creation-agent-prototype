@@ -387,7 +387,20 @@ shape than this agent produces. Known losses:
 (`willBeScoredByAiMicroDimIds[].customSkillsContext`, which feeds the custom-skills
 scorer) but the save path never writes it. Storage exists; the doorway is too narrow.
 
-Widening that contract is integration work, specified separately.
+**Built (ZEN-323).** Finalize now also emits `atsPayload` — the body Phase B
+POSTs, targeting the **fixed-up single door** (product owner's decision,
+2026-08-06: this door's format plus its repairs, not the ATS's multi-call
+test-building endpoints and not a new save path). Everything without a slot
+rides in one marked `zenhire_extensions` area — the rubric guidance above all —
+never silently dropped. Mapping: `server/lib/ats-payload.ts`; schema tripwire:
+`server/schemas/ats-save-payload.schema.json`; and the field-by-field repair
+spec for Phase B's B1/B4 (including `job_description` becoming optional, the
+`english_assessment` double meaning, and the door's quote-unsafe Lexical
+wrapping) is **[`docs/ats-contract-gaps.md`](docs/ats-contract-gaps.md)** —
+the written input to the contract change.
+
+Related decision (AC7): `2-way-live` keeps its code path but is no longer
+offered as a chip — it has no home in the ATS data model yet.
 
 ### 8.3 The prototype's competency resolution is a stand-in ✅
 

@@ -75,6 +75,13 @@ export type SessionEventType =
    * never was.
    */
   | "competency.restored"
+  // ---- ZEN-323 output-shape events ----
+  /**
+   * info — the finalized scorecard carried fields that only fit in the
+   * payload's zenhire_extensions area (no slot on the fixed-up ATS door).
+   * Makes the size of the contract gap measurable per scorecard.
+   */
+  | "finalize.shape.extension_used"
   // ---- ZEN-331 chat-truthfulness events ----
   /**
    * warn — the chat agent's reply claims a change in the past tense while the

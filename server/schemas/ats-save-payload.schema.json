@@ -1,0 +1,102 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "ats-save-payload.schema.json",
+  "title": "ATS save-scorecard payload (the FIXED-UP door)",
+  "description": "The body Phase B POSTs to the ATS's /scorecard-agent/save. Mirrors SaveScorecardTestDto in zenhire-api PLUS the repairs specified in docs/ats-contract-gaps.md: question importance honoured, truthful isInDemo, job_description optional (and therefore not sent). Everything with no slot rides in zenhire_extensions. ZEN-323.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["position", "competencies", "questions", "english_assessment", "zenhire_extensions"],
+  "properties": {
+    "position": { "type": "string", "minLength": 1 },
+    "competencies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "definition", "is_custom", "scored_by", "isSpeechProcessing"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "id": { "type": "string" },
+          "definition": { "type": "string" },
+          "is_custom": { "type": "boolean" },
+          "scored_by": { "type": "string" },
+          "category": {
+            "type": "string",
+            "enum": [
+              "Job Related Skills - Soft",
+              "Job Related Skills - Hard",
+              "Personality Traits & Culture Fit",
+              "Cognitive abilities",
+              "Language skills"
+            ]
+          },
+          "isSpeechProcessing": { "type": "boolean", "const": false }
+        }
+      }
+    },
+    "questions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "text",
+          "competencies_measured",
+          "order",
+          "timeLimit",
+          "preparationTime",
+          "importance",
+          "isInDemo",
+          "isSpeechProcessing"
+        ],
+        "properties": {
+          "text": { "type": "string", "minLength": 1 },
+          "competencies_measured": { "type": "array", "items": { "type": "string" } },
+          "order": { "type": "integer", "minimum": 1 },
+          "timeLimit": { "type": "integer", "minimum": 1 },
+          "preparationTime": { "type": "integer", "minimum": 0 },
+          "importance": { "type": "integer", "minimum": 1, "maximum": 5 },
+          "isInDemo": { "type": "boolean" },
+          "isSpeechProcessing": { "type": "boolean", "const": false }
+        }
+      }
+    },
+    "english_assessment": { "type": "boolean" },
+    "sessionId": { "type": "string" },
+    "zenhire_extensions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actualDurationSeconds", "competencyImportance", "questionRubrics", "textLexical", "questionCategories"],
+      "properties": {
+        "name": { "type": "string" },
+        "interviewType": { "type": "string", "enum": ["1-way-audio", "1-way-video", "2-way-live"] },
+        "audioOnly": { "type": "boolean" },
+        "totalTimeLimitSeconds": { "type": "integer", "minimum": 1 },
+        "actualDurationSeconds": { "type": "integer", "minimum": 0 },
+        "competencyImportance": {
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 1, "maximum": 5 }
+        },
+        "questionRubrics": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": { "type": "string" }
+          }
+        },
+        "textLexical": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "questionCategories": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "antifraudSettings": {},
+        "percentiles": {},
+        "connectToAi": { "type": "boolean" }
+      }
+    }
+  }
+}
